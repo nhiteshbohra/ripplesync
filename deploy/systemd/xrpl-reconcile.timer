@@ -1,5 +1,5 @@
 # TEMPLATE, NOT TESTED ON A NATIVE LINUX HOST.
-# Enable only after reconcile_range.txt contains a reviewed inclusive start/end range.
+# Schedules xrpl-reconcile.service (--rolling --once; or pass --range-file backfill_range.txt).
 
 [Unit]
 Description=Schedule bounded XRPL reconciliation

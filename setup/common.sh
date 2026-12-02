@@ -506,7 +506,6 @@ EOF
        sudo systemctl start xrpl-backfill        # one run over backfill_range.txt (not enabled at boot)
        sudo systemctl enable --now xrpl-recover  # processes persisted gap jobs continuously
        sudo systemctl enable --now xrpl-monitor.timer
-       cp reconcile_range.txt.example reconcile_range.txt  # edit both inclusive bounds first
        sudo systemctl enable --now xrpl-reconcile.timer
        journalctl -u xrpl-tail -f   /   journalctl -u xrpl-recover -f
 EOF

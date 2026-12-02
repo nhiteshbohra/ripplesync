@@ -71,3 +71,7 @@
 
 ## 2026-12-02 — README Easy Installation & Setup Guide
 - Replaced `## Quick Start` with a step-by-step `## Installation & Setup` guide in `README.md` covering MongoDB `rs0` initialization, automated `install.sh` (`--check`, `--mode test`, `--mode server`, `--yes`, `--skip-tests`, `--trial`), manual `.venv` + `.env` setup, `doctor`/`status`/`tail`/`backfill` startup, and `systemd` management.
+
+## 2026-12-02 — Merge Duplicate Requirement & Range Example Files
+- Merged `requirements-dev.txt` (`pytest`, `mongomock`) into `requirements.txt` and removed `requirements-dev.txt` (retaining `requirements-linux-py312-x86_64.lock` for hash-locked Linux Python 3.12 installs).
+- Merged `reconcile_range.txt.example` into `backfill_range.txt.example` and removed `reconcile_range.txt.example`, updating `.github/workflows/ci.yml`, `setup/common.sh`, `deploy/systemd/xrpl-reconcile.timer`, `README.md`, and `docs/ARCHITECTURE.md`.

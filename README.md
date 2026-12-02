@@ -272,10 +272,10 @@ python3.12 -m venv .venv
 source .venv/bin/activate
 
 # 2. Install dependencies
-# Reproducible Linux x86_64 CPython 3.12 (runtime + tests, hash-locked):
+# Reproducible Linux x86_64 CPython 3.12 (hash-locked):
 pip install --require-hashes --only-binary=:all: -r requirements-linux-py312-x86_64.lock
-# Or range-based (runtime only: requirements.txt | runtime + tests: requirements-dev.txt):
-# pip install -r requirements-dev.txt
+# Or range-based (runtime + tests):
+# pip install -r requirements.txt
 
 # 3. Configure environment
 cp .env.example .env
@@ -406,8 +406,7 @@ python tools/benchmarks/benchmark_ingest.py --ledgers 300 --transactions 20
 ├── tools/                # Standalone QA drivers (tools/qa/) & benchmarks (tools/benchmarks/)
 ├── docs/                 # Architecture, data models, operations, changelog, audit trail, archive
 ├── install.sh            # Automated Linux installer
-├── requirements.txt      # Runtime dependencies
-├── requirements-dev.txt  # Development & test dependencies
+├── requirements.txt      # Runtime & test dependencies
 ├── requirements-linux-py312-x86_64.lock  # Hash-locked Linux x86_64 CPython 3.12 dependencies
 ├── CONTRIBUTING.md       # Contribution workflow and coding standards
 ├── SECURITY.md           # Security policy and operational hardening

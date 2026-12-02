@@ -1,4 +1,8 @@
-# Runtime dependencies (RippleSync / xrpl_ingest)
+# Dependencies (RippleSync / xrpl_ingest)
 pymongo>=4.9,<4.11        # >=4.9: full MongoDB 8.0 (and 7.0) support; <4.11 cap: mongomock 4.3.0 breaks on >=4.11; MongoDB 9.0 unsupported for now
 python-dotenv>=1.2.2,<2   # 1.2.2 fixes PYSEC-2026-2270
 websockets>=13,<18        # websockets.asyncio.client.connect(open_timeout=, max_size=) exists from 13.0
+
+# Testing
+pytest>=8,<10
+mongomock>=4.3,<5

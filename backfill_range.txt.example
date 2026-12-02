@@ -1,6 +1,7 @@
 # Copy to backfill_range.txt (in the base dir: XRPL_INGEST_HOME, else next to .env).
 # `python -m xrpl_ingest backfill` reads it once at start when neither --start nor --end
 # is given; giving either flag ignores this file completely (--no-range-file also skips it).
+# Also works with `python -m xrpl_ingest reconcile --range-file backfill_range.txt`.
 # The program never writes it. Missing file = the defaults below.
 #
 # Format: one "key = value" per line; blank lines and lines starting with # are ignored;

@@ -294,8 +294,7 @@ flowchart TB
 
 ## 14. External Dependencies
 
-- **Runtime (`requirements.txt`):** `pymongo>=4.9,<4.11` (MongoDB 7.0/8.0), `python-dotenv>=1.2.2,<2`, `websockets>=13,<18`.
-- **Development/Test (`requirements-dev.txt`):** `pytest>=8,<10`, `mongomock>=4.3,<5`.
+- **Dependencies (`requirements.txt`):** `pymongo>=4.9,<4.11` (MongoDB 7.0/8.0), `python-dotenv>=1.2.2,<2`, `websockets>=13,<18`, plus test dependencies (`pytest>=8,<10`, `mongomock>=4.3,<5`).
 - **Reproducible Linux Lock:** `requirements-linux-py312-x86_64.lock` (13 hash-pinned wheel packages for CPython 3.12 `x86_64`).
 
 ---
