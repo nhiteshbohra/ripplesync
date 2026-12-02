@@ -6,7 +6,8 @@
 
 | Check | Command | Result | Notes / Limitations |
 |---|---|---|---|
-| **Baseline & Full Pytest Suite (Linux)** | `.venv/bin/python -m pytest -rs -q` | **968 passed, 2 skipped** (`39.74s`) | The 2 Linux skips (`test_doctor.py:227`, `test_stopflag.py:198`) are Windows-only and executed on `windows-latest` below. |
+| **Baseline & Full Pytest Suite (Linux)** | `.venv/bin/python -m pytest -rs -q` | **979 passed, 2 skipped** (`48.71s`) | The 2 Linux skips (`test_doctor.py:227`, `test_stopflag.py:198`) are Windows-only and executed on `windows-latest` below. |
+| **Adversarial Integrity & Config Boundaries** | `.venv/bin/python -m pytest tests/test_adversarial_integrity.py -v` | **11 passed** (`7.00s`) | Corrupted `num_transactions`/`parent_hash`, checkpoint ahead of stored ledgers, `DiskGuard` exhaustion, and 8 invalid config boundaries. |
 | **Windows-Specific Tests (`windows-latest` CI)** | `python -m pytest tests/test_doctor.py::test_env_permissions_not_checked_on_windows tests/test_stopflag.py::test_sigbreak_is_a_graceful_stop -rs -v` | **2 passed, 0 skipped** (`0.19s`) | GitHub Actions run `46830234644`, job `143285190532`, `win32` Python `3.12.10`. **Zero unexecuted tests across Linux + Windows.** |
 | **QA Imports & Link Checker** | `.venv/bin/python -m pytest tests/test_repo_links_and_qa_imports.py -v` | **2 passed** (`0.06s`) | Verified `tools.qa.plumb` import & `0` broken local Markdown links. |
 | **Operator Journeys (B–E)** | `.venv/bin/python -m pytest tests/test_operator_journeys.py -v` | **3 passed** (`20.38s`) | Real MongoDB `rs0` + `FakeXrpld` + subprocess CLI (`backfill`, `tail` overlap, redaction). |
