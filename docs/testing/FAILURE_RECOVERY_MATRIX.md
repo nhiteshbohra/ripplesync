@@ -1,0 +1,12 @@
+# Failure & Recovery Matrix
+
+| Injected Failure / Boundary | Expected Behavior | Observed Behavior | Evidence / Test |
+|---|---|---|---|
+| **Partial write: txs + metas written without `block_number` commit marker** | Ledger not marked complete; `find_gaps` detects hole; `verify --repair` restores cleanly with zero duplicate txs | Detected `[(32575, 32575)]`; repaired `32575`; `tx_count` exact (`0` duplicates) | `test_crash_and_integrity.py::test_partial_write_before_ledger_marker_is_detected_and_repaired` |
+| **`SIGKILL` mid-`backfill` + immediate restart** | Active lease blocks second host (`exit 5`); after lease TTL expiry, restart resumes and completes all ledgers | Returned `exit 5` while leased; after TTL expiry completed all `50` ledgers (`0` failed, `0` gaps) | `test_crash_and_integrity.py::test_sigkill_during_backfill_recovers_cleanly_without_duplicates` |
+| **Stale worker attempting write after lease expiry** | MongoDB replica-set transaction fencing rejects stale token with `StopRequested`; checkpoint unchanged | Raised `StopRequested`; `get_checkpoint()` stayed `0` | `test_crash_and_integrity.py::test_lease_expiry_takeover_and_stale_fencing_rejection` |
+| **Concurrent `tail` process startup** | Second process exits `5` (`EXIT_LOCKED`) without disturbing active process | `p2.returncode == 5`; `p1` exited `0` on graceful `tail=0` | `test_crash_and_integrity.py::test_concurrent_tail_instance_lock_blocks_second_process` |
+| **Standalone MongoDB (no replica set)** | `doctor` and fenced ingestion fail closed (`mongo transactions` failure) | Confirmed on standalone `mongod` 8.0.38 (`exit 2` in `doctor`) | Live check + `test_store.py` |
+| **Unreachable MongoDB with embedded password** | Exits `4` (`EXIT_UNREACHABLE`), redacts credentials in logs & `config` | `returncode == 4`; password absent from `stdout`/`stderr` | `test_operator_journeys.py::test_journey_d_e_unreachable_mongo_and_secret_redaction` |
+| **WebSocket disconnect / server failover** | `WsSource` drops wedged socket (`5s` close timeout), fails over across `SERVERS`, backs off with jitter | Handled cleanly without hanging event loop | `test_source.py` + `source.py` |
+| **`SIGTERM` / `SIGINT` / stop file** | Async-signal-safe flag set; in-flight work finishes; `backfill` pool escalates to `_terminate` after `15s` if wedged | `xrpl-tail.service` & `tail` stopped cleanly (`exit 0`) | `test_stopflag.py`, live `xrpl-tail.service` |

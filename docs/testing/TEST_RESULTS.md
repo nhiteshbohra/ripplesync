@@ -6,10 +6,10 @@
 
 | Check | Command | Result | Notes / Limitations |
 |---|---|---|---|
-| **Baseline & Full Pytest Suite** | `.venv/bin/python -m pytest -rs -q` | **966 passed, 2 skipped** (`34.23s`) | Skipped: `test_doctor.py:227` and `test_stopflag.py:198` (`os.name != "nt"`). |
+| **Baseline & Full Pytest Suite** | `.venv/bin/python -m pytest -rs -q` | **968 passed, 2 skipped** (`39.74s`) | Skipped: `test_doctor.py:227` and `test_stopflag.py:198` (`os.name != "nt"`). |
 | **QA Imports & Link Checker** | `.venv/bin/python -m pytest tests/test_repo_links_and_qa_imports.py -v` | **2 passed** (`0.06s`) | Verified `tools.qa.plumb` import & `0` broken local Markdown links. |
 | **Operator Journeys (B–E)** | `.venv/bin/python -m pytest tests/test_operator_journeys.py -v` | **3 passed** (`20.38s`) | Real MongoDB `rs0` + `FakeXrpld` + subprocess CLI (`backfill`, `tail` overlap, redaction). |
-| **Crash Recovery & Index Integrity** | `.venv/bin/python -m pytest tests/test_crash_and_integrity.py -v` | **4 passed** (`3.99s`) | `SIGKILL` mid-backfill, lease expiry/takeover, unique indexes, empty/150-tx/malformed ledgers. |
+| **Crash Recovery & Index Integrity** | `.venv/bin/python -m pytest tests/test_crash_and_integrity.py -v` | **6 passed** (`8.59s`) | `SIGKILL` mid-backfill, lease expiry/takeover, partial write without commit marker, concurrent `tail` lock, unique indexes, empty/150-tx/malformed ledgers. |
 | **Live Mainnet & Systemd** | `install.sh --mode test`, `doctor`, `verify --deep --repair`, `tx`, `reconcile`, `xrpl-tail.service` | **PASS** | `76` ledgers, `22,917` txs in `xrpl_test`; repaired `108708293`; `xrpl-tail.service` `active`→`healthy`→`inactive`. |
 | **Benchmark** | `python tools/benchmarks/benchmark_ingest.py --ledgers 300 --transactions 20` | **PASS** | `442.0 ledgers/s` median (~8,840 tx/s) against local MongoDB. |
 | **Clean-Venv (`requirements-dev.txt`)** | `uv pip install -r requirements-dev.txt` | **PASS** | Installed 12 packages cleanly and verified imports. |

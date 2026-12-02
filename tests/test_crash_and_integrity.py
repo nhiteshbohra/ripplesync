@@ -201,3 +201,90 @@ def test_empty_and_large_ledger_transform_and_malformed_rejection():
 
     with pytest.raises(MalformedLedger):
         parse_ledger_result(50002, {"validated": True, "ledger": {"ledger_index": "not-an-int", "transactions": "bad"}})
+
+
+def test_partial_write_before_ledger_marker_is_detected_and_repaired(rs_cfg, tmp_path):
+    """If txs/metas exist without the ledger commit marker, find_gaps detects it and repair restores without duplicates."""
+    lo, hi = 32570, 32579
+    env_file = tmp_path / "test.env"
+    env_file.write_text("", encoding="utf-8")
+    os.chmod(env_file, 0o600)
+
+    with FakeXrpld(first=lo, latest=hi) as node:
+        env = {
+            **os.environ,
+            "XRPL_INGEST_HOME": str(tmp_path),
+            "ENV_FILE": str(env_file),
+            "MONGO_URI": rs_cfg.mongo_uri,
+            "DB_NAME": rs_cfg.db_name,
+            "SERVERS": node.url,
+            "CHUNK_SIZE": "10",
+            "NUM_PROCESSES": "1",
+            "CONCURRENCY": "4",
+            "PROCESS_STATUS_FILE": rs_cfg.process_status_file,
+        }
+        r1 = subprocess.run(
+            [sys.executable, "-m", "xrpl_ingest", "backfill", "--start", str(lo), "--end", str(hi)],
+            cwd=str(ROOT), env=env, capture_output=True, text=True, timeout=30,
+        )
+        assert r1.returncode == 0, r1.stdout + r1.stderr
+
+        store = MongoStore.from_config(rs_cfg)
+        try:
+            # Simulate crash after tx/meta writes but before block_number commit marker
+            store.ledgers.delete_one({"block_number": 32575})
+            assert store.find_gaps(lo, hi) == [(32575, 32575)]
+        finally:
+            store.close()
+
+        # Verify --repair detects and repairs 32575 idempotently
+        r_rep = subprocess.run(
+            [sys.executable, "-m", "xrpl_ingest", "verify", "--start", str(lo), "--end", str(hi), "--repair"],
+            cwd=str(ROOT), env=env, capture_output=True, text=True, timeout=30,
+        )
+        assert r_rep.returncode == 0, r_rep.stdout + r_rep.stderr
+
+        store = MongoStore.from_config(rs_cfg)
+        try:
+            assert store.find_gaps(lo, hi) == []
+            assert store.ledgers.count_documents({}) == 10
+            assert store.txs.count_documents({"block_number": 32575}) == tx_count(32575)
+            assert store.metas.count_documents({"block_number": 32575}) == tx_count(32575)
+        finally:
+            store.close()
+
+
+def test_concurrent_tail_instance_lock_blocks_second_process(rs_cfg, tmp_path):
+    """A second tail process starting while the first holds the lock exits with EXIT_LOCKED (5)."""
+    env_file = tmp_path / "test.env"
+    env_file.write_text("", encoding="utf-8")
+    os.chmod(env_file, 0o600)
+    status_file = Path(rs_cfg.process_status_file)
+    status_file.write_text("tail=1\n", encoding="utf-8")
+
+    with FakeXrpld(first=32570, latest=32579) as node:
+        env = {
+            **os.environ,
+            "XRPL_INGEST_HOME": str(tmp_path),
+            "ENV_FILE": str(env_file),
+            "MONGO_URI": rs_cfg.mongo_uri,
+            "DB_NAME": rs_cfg.db_name,
+            "SERVERS": node.url,
+            "POLLING_INTERVAL_SECONDS": "0.2",
+            "PROCESS_STATUS_FILE": str(status_file),
+        }
+        p1 = subprocess.Popen(
+            [sys.executable, "-m", "xrpl_ingest", "tail"],
+            cwd=str(ROOT), env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        )
+        try:
+            time.sleep(1.5)
+            p2 = subprocess.run(
+                [sys.executable, "-m", "xrpl_ingest", "tail"],
+                cwd=str(ROOT), env=env, capture_output=True, text=True, timeout=15,
+            )
+            assert p2.returncode == 5
+        finally:
+            status_file.write_text("tail=0\n", encoding="utf-8")
+            p1.communicate(timeout=15)
+        assert p1.returncode == 0

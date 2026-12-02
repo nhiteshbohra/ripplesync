@@ -26,6 +26,8 @@ Documentation index for **RippleSync** (`xrpl_ingest`).
 ## `testing/`
 - [USER_ACCEPTANCE_TEST_PLAN.md](./testing/USER_ACCEPTANCE_TEST_PLAN.md) — Repeatable operator/user acceptance scenarios
 - [TEST_STRATEGY.md](./testing/TEST_STRATEGY.md) — Test layers, environments, and execution commands
+- [FEATURE_TEST_MATRIX.md](./testing/FEATURE_TEST_MATRIX.md) — Every CLI command and config option mapped to tests
+- [FAILURE_RECOVERY_MATRIX.md](./testing/FAILURE_RECOVERY_MATRIX.md) — Failure-injection boundaries and verified recovery behavior
 - [BUG_REPORT.md](./testing/BUG_REPORT.md) — Discovered bugs, root causes, fixes, and verification status
 - [TEST_RESULTS.md](./testing/TEST_RESULTS.md) — Actual test runs, environment, counts, and limitations
 - [KNOWN_LIMITATIONS.md](./testing/KNOWN_LIMITATIONS.md) — Unresolved or unverified items

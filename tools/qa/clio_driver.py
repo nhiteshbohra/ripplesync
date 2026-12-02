@@ -21,7 +21,7 @@ SERVERS = ["wss://xrplcluster.com", "wss://s1.ripple.com", "wss://s2.ripple.com"
 MONGO_URI = "mongodb://127.0.0.1:27017"
 
 EVIDENCE = REVIEWS / "real_clio_evidence"
-EVIDENCE.mkdir(exist_ok=True)
+EVIDENCE.mkdir(parents=True, exist_ok=True)
 
 QUIESCE_SECONDS = 65  # Clio unit quota resets each 60s window
 _server_cursor = 0
