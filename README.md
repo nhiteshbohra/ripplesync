@@ -24,19 +24,117 @@
 
 ## Architecture
 
+RippleSync separates acquisition, transformation, lease-fenced persistence, verification, and operational supervision into distinct layers:
+
+### 1. End-to-End System Architecture
+
 ```mermaid
-flowchart LR
-    XRPLD["Local xrpld Node (WS :6006)"] -->|"JSON-RPC API v2"| SRC["WsSource (source.py)"]
-    SRC -->|"Async Fetch"| FET["Fetcher & Transform"]
-    FET -->|"Ordered Bundle Upsert"| STORE["MongoStore (store.py)"]
-    STORE -->|"Replica-Set Transactions"| MONGO["MongoDB 7/8 (rs0 :27017)"]
-    TAIL["tail (Live Follow)"] --> SRC
-    BACKFILL["backfill (ProcessPoolExecutor)"] --> SRC
-    RECOVER["recover-gaps"] --> SRC
-    REPAIR["verify / reconcile"] --> SRC
+flowchart TB
+    subgraph EXT["Layer A: External Systems"]
+        XRPL["XRPL Mainnet / Peers"] --> XRPLD["Local xrpld Node (WS JSON-RPC v2 :6006)"]
+        MONGO[("MongoDB 7/8 Replica Set rs0 (:27017)")]
+    end
+
+    subgraph APP["Layer B: RippleSync CLI & Runtime Control"]
+        CLI["python -m xrpl_ingest (cli.py)"]
+        CFG["Config & Env (.env / config.py / files.py)"]
+        CTRL["Run Control (InstanceLock, StopFlag, Signals, logsetup.py)"]
+        CLI --- CFG
+        CLI --- CTRL
+    end
+
+    subgraph ING["Layer C: Data Ingestion Paths"]
+        direction LR
+        subgraph HIST["Historical Synchronization"]
+            BF["backfill.py (plan_chunks)"] --> POOL["ProcessPoolExecutor (N workers)"]
+        end
+        subgraph LIVE["Live Synchronization"]
+            TL["tail.py (poll server_info seq)"] --> GAP{"Gap > BIG_GAP (1000)?"}
+            GAP -- "Yes" --> WARN["Warn + schedule_recovery_range"]
+            GAP -- "No" --> SEQ["Fetch checkpoint+1..latest"]
+        end
+        SRC["WsSource (source.py: failover, backoff, network_id guard)"]
+        POOL --> SRC
+        SEQ --> SRC
+        SRC <-->|"WS API v2: server_info, ledger, tx"| XRPLD
+    end
+
+    subgraph PROC["Layer D: Processing & Integrity"]
+        FET["fetcher.py (prepare_ledger / persist_bundles)"]
+        TR["transform.py (parse_ledger_result: validated, v1/v2 tx)"]
+        FET --> TR
+    end
+
+    subgraph REL["Layer E: Concurrency & Reliability"]
+        LEASE["Leases & Fencing Tokens (tail / backfill / recovery)"]
+        TXN["MongoStore.run_fenced_write (snapshot / majority txn)"]
+        RETRY["RetryPolicy (jittered backoff) & failed_transactions"]
+        LEASE --> TXN
+    end
+
+    subgraph DB["Layer F: MongoDB Collections"]
+        C_TX["transactions (unique: hash)"]
+        C_META["internal_data (unique sparse: transaction_hash)"]
+        C_LGR["block_number (unique: block_number — commit marker)"]
+        C_FAIL["failed_transactions (unique: block_number)"]
+        C_CTRL["last_processed_block_no (leases, checkpoint, chunks, recovery, reconcile)"]
+    end
+
+    subgraph OPS["Layer G: Operations, Verification & Services"]
+        VERIFY["verify / reconcile / recover-gaps / retry-failed"]
+        TOOLS["fetch / tx / status / doctor / health / config"]
+        MON["monitor.py + alerts.py (webhook) + systemd units/timers"]
+    end
+
+    CLI --> BF
+    CLI --> TL
+    CLI --> VERIFY
+    CLI --> TOOLS
+    CLI --> MON
+    SRC --> FET
+    TR --> TXN
+    TXN --> C_TX
+    TXN --> C_META
+    TXN --> C_LGR
+    TXN --> C_CTRL
+    FET --> RETRY
+    RETRY --> C_FAIL
+    VERIFY --> SRC
+    VERIFY --> DB
+    MON --> DB
+    C_TX -.-> MONGO
+    C_LGR -.-> MONGO
+    C_CTRL -.-> MONGO
 ```
 
-See [Architecture](docs/00_OVERVIEW/ARCHITECTURE.md) and [Data Models](docs/01_SPECS/DATA_MODELS.md) for full details.
+### 2. Bundle Persistence & Data Integrity Order (`MongoStore.save_ledger_bundle`)
+
+To prevent partial writes from appearing as completed ledgers, `save_ledger_bundle` / `save_ledger_bundles` strictly enforces this sequence before advancing any checkpoint or chunk marker:
+
+```mermaid
+flowchart LR
+    V["1. _validate_bundle (types, counts, hashes)"] --> T["2. bulk_write transactions (upsert by hash + block_number)"]
+    T --> M["3. bulk_write internal_data (upsert by transaction_hash + block_number)"]
+    M --> RB["4. _verify_bundle_readback (read back & verify counts/hashes)"]
+    RB --> L["5. upsert block_number (COMMIT MARKER written LAST)"]
+    L --> F["6. delete from failed_transactions & mark ledger_progress=ingested"]
+```
+
+### 3. Concurrency, Lease Fencing & Recovery Lifecycle
+
+```mermaid
+flowchart TB
+    START["Start worker (tail / backfill / recover-gaps)"] --> LOCK["Acquire local InstanceLock (.lock file)"]
+    LOCK --> CLAIM["Claim DB lease (live_tail_owner / backfill_owner / recovery_range)"]
+    CLAIM -- "Active owner exists" --> EXIT5["Fail closed: EXIT_LOCKED (5)"]
+    CLAIM -- "Token acquired" --> HB["Background lease heartbeat renewal"]
+    HB --> WRITE{"run_fenced_write (MongoDB rs0 txn)"}
+    WRITE -- "Token superseded / expired" --> ABORT["Raise StopRequested (abort write)"]
+    WRITE -- "Committed" --> RECON["reconcile (--rolling / bounded) & verify (--deep --repair)"]
+    RECON -- "Missing / mismatched ledger" --> REC["Schedule recovery_range -> recover-gaps"]
+```
+
+See [Architecture Reference](docs/00_OVERVIEW/ARCHITECTURE.md) and [Data Models](docs/01_SPECS/DATA_MODELS.md) for full details.
 
 ---
 
