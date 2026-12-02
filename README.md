@@ -24,117 +24,183 @@
 
 ## Architecture
 
-RippleSync separates acquisition, transformation, lease-fenced persistence, verification, and operational supervision into distinct layers:
+RippleSync separates XRPL acquisition, validation/transformation, lease-fenced MongoDB persistence, verification, and operational monitoring into independent layers.
 
-### 1. End-to-End System Architecture
+### 1. System Architecture Diagram
+
+Solid arrows (`-->`) show data flow, dashed arrows (`-.->`) show control/configuration/lease coordination, and thick arrows (`==>`) show verification and recovery paths.
 
 ```mermaid
-flowchart TB
-    subgraph EXT["Layer A: External Systems"]
-        XRPL["XRPL Mainnet / Peers"] --> XRPLD["Local xrpld Node (WS JSON-RPC v2 :6006)"]
+flowchart LR
+    subgraph EXT["External Systems"]
+        XRPL["XRPL Network / Peers"] --> XRPLD["Local xrpld Node (WS JSON-RPC v2 :6006)"]
         MONGO[("MongoDB 7/8 Replica Set rs0 (:27017)")]
+        HOOK["Operator Webhook Endpoint (Optional HTTP/HTTPS)"]
     end
 
-    subgraph APP["Layer B: RippleSync CLI & Runtime Control"]
-        CLI["python -m xrpl_ingest (cli.py)"]
-        CFG["Config & Env (.env / config.py / files.py)"]
-        CTRL["Run Control (InstanceLock, StopFlag, Signals, logsetup.py)"]
-        CLI --- CFG
-        CLI --- CTRL
+    subgraph APP["Application Interface & Lifecycle"]
+        CLI["CLI Entrypoint (python -m xrpl_ingest)"]
+        CMDS["13 Commands: backfill, tail, retry-failed, recover-gaps, reconcile, verify, fetch, tx, status, doctor, health, monitor, config"]
+        CFG["Config & Env (.env / ENV_FILE / backfill_range.txt)"]
+        CTRL["Run Control (InstanceLock, StopFlag, Signals, Rotating Logs)"]
+        CLI --- CMDS
+        CLI -.-> CFG
+        CLI -.-> CTRL
     end
 
-    subgraph ING["Layer C: Data Ingestion Paths"]
-        direction LR
-        subgraph HIST["Historical Synchronization"]
-            BF["backfill.py (plan_chunks)"] --> POOL["ProcessPoolExecutor (N workers)"]
-        end
-        subgraph LIVE["Live Synchronization"]
-            TL["tail.py (poll server_info seq)"] --> GAP{"Gap > BIG_GAP (1000)?"}
-            GAP -- "Yes" --> WARN["Warn + schedule_recovery_range"]
-            GAP -- "No" --> SEQ["Fetch checkpoint+1..latest"]
-        end
-        SRC["WsSource (source.py: failover, backoff, network_id guard)"]
-        POOL --> SRC
-        SEQ --> SRC
+    subgraph ING["Synchronization Pipelines"]
+        BF["Historical Backfill (chunk planner + ProcessPoolExecutor)"]
+        TL["Live Tail (poll server_info seq, checkpoint+1..latest)"]
+        SRC["WsSource (multiplexed WS, failover, backoff, network_id guard)"]
+        BF --> SRC
+        TL --> SRC
         SRC <-->|"WS API v2: server_info, ledger, tx"| XRPLD
     end
 
-    subgraph PROC["Layer D: Processing & Integrity"]
-        FET["fetcher.py (prepare_ledger / persist_bundles)"]
-        TR["transform.py (parse_ledger_result: validated, v1/v2 tx)"]
+    subgraph PROC["Processing & Integrity"]
+        FET["Fetcher (RetryPolicy, prepare_ledger, persist_bundles)"]
+        TR["Transform (validated check, v1/v2 tx, metadata extraction)"]
+        VAL["_validate_bundle & _verify_bundle_readback"]
+        SRC --> FET
         FET --> TR
+        TR --> VAL
     end
 
-    subgraph REL["Layer E: Concurrency & Reliability"]
-        LEASE["Leases & Fencing Tokens (tail / backfill / recovery)"]
-        TXN["MongoStore.run_fenced_write (snapshot / majority txn)"]
-        RETRY["RetryPolicy (jittered backoff) & failed_transactions"]
-        LEASE --> TXN
+    subgraph REL["Concurrency, Leases & Recovery"]
+        LEASE["DB Leases & Fencing Tokens (tail / backfill / recovery)"]
+        TXN["run_fenced_write (rs0 snapshot / majority txn)"]
+        REC["Recovery & Verification (verify --deep --repair, reconcile, recover-gaps, retry-failed)"]
+        MON["Health & Monitoring (doctor, health, monitor, alerts.py)"]
+        LEASE -.-> TXN
+        REC ==> SRC
     end
 
-    subgraph DB["Layer F: MongoDB Collections"]
+    subgraph DB["MongoDB Collections"]
         C_TX["transactions (unique: hash)"]
         C_META["internal_data (unique sparse: transaction_hash)"]
-        C_LGR["block_number (unique: block_number — commit marker)"]
+        C_LGR["block_number (unique: block_number — commit marker LAST)"]
         C_FAIL["failed_transactions (unique: block_number)"]
-        C_CTRL["last_processed_block_no (leases, checkpoint, chunks, recovery, reconcile)"]
+        C_CTRL["last_processed_block_no (leases, checkpoint, chunks, ledger_progress, recovery, reconcile)"]
     end
 
-    subgraph OPS["Layer G: Operations, Verification & Services"]
-        VERIFY["verify / reconcile / recover-gaps / retry-failed"]
-        TOOLS["fetch / tx / status / doctor / health / config"]
-        MON["monitor.py + alerts.py (webhook) + systemd units/timers"]
+    subgraph INFRA["Deployment & Automation"]
+        INST["install.sh + setup/*"]
+        SYS["systemd: xrpl-tail, xrpl-backfill, xrpl-recover, xrpl-reconcile.timer, xrpl-monitor.timer"]
+        INST -.-> SYS
+        SYS -.-> CLI
     end
 
-    CLI --> BF
-    CLI --> TL
-    CLI --> VERIFY
-    CLI --> TOOLS
-    CLI --> MON
-    SRC --> FET
-    TR --> TXN
+    CMDS -.-> BF
+    CMDS -.-> TL
+    CMDS ==> REC
+    CMDS -.-> MON
+    VAL --> TXN
     TXN --> C_TX
     TXN --> C_META
     TXN --> C_LGR
     TXN --> C_CTRL
-    FET --> RETRY
-    RETRY --> C_FAIL
-    VERIFY --> SRC
-    VERIFY --> DB
-    MON --> DB
-    C_TX -.-> MONGO
-    C_LGR -.-> MONGO
-    C_CTRL -.-> MONGO
+    FET -.-> C_FAIL
+    REC ==> C_LGR
+    REC ==> C_CTRL
+    MON -.-> C_CTRL
+    MON -.-> HOOK
+    C_TX --- MONGO
+    C_META --- MONGO
+    C_LGR --- MONGO
+    C_FAIL --- MONGO
+    C_CTRL --- MONGO
 ```
 
-### 2. Bundle Persistence & Data Integrity Order (`MongoStore.save_ledger_bundle`)
+### Major Components
+- **Acquisition (`source.py`, `fetcher.py`):** `WsSource` multiplexes JSON-RPC v2 requests over WebSocket with `network_id` validation, failover, and jittered retry backoff.
+- **Transformation & Integrity (`transform.py`, `store.py`):** `parse_ledger_result` validates ledger/transaction/metadata shapes; `save_ledger_bundles` upserts `transactions` → `internal_data` → `_verify_bundle_readback` → `block_number` (commit marker written last).
+- **Concurrency & Recovery (`backfill.py`, `tail.py`, `recovery.py`, `repair.py`):** `InstanceLock` + MongoDB `run_fenced_write` (`rs0` snapshot/majority transactions) prevent stale workers from writing; `verify --deep --repair`, `reconcile`, and `recover-gaps` detect and heal gaps.
 
-To prevent partial writes from appearing as completed ledgers, `save_ledger_bundle` / `save_ledger_bundles` strictly enforces this sequence before advancing any checkpoint or chunk marker:
-
-```mermaid
-flowchart LR
-    V["1. _validate_bundle (types, counts, hashes)"] --> T["2. bulk_write transactions (upsert by hash + block_number)"]
-    T --> M["3. bulk_write internal_data (upsert by transaction_hash + block_number)"]
-    M --> RB["4. _verify_bundle_readback (read back & verify counts/hashes)"]
-    RB --> L["5. upsert block_number (COMMIT MARKER written LAST)"]
-    L --> F["6. delete from failed_transactions & mark ledger_progress=ingested"]
-```
-
-### 3. Concurrency, Lease Fencing & Recovery Lifecycle
+### 2. Source-Code & File-Level Architecture Diagram
 
 ```mermaid
 flowchart TB
-    START["Start worker (tail / backfill / recover-gaps)"] --> LOCK["Acquire local InstanceLock (.lock file)"]
-    LOCK --> CLAIM["Claim DB lease (live_tail_owner / backfill_owner / recovery_range)"]
-    CLAIM -- "Active owner exists" --> EXIT5["Fail closed: EXIT_LOCKED (5)"]
-    CLAIM -- "Token acquired" --> HB["Background lease heartbeat renewal"]
-    HB --> WRITE{"run_fenced_write (MongoDB rs0 txn)"}
-    WRITE -- "Token superseded / expired" --> ABORT["Raise StopRequested (abort write)"]
-    WRITE -- "Committed" --> RECON["reconcile (--rolling / bounded) & verify (--deep --repair)"]
-    RECON -- "Missing / mismatched ledger" --> REC["Schedule recovery_range -> recover-gaps"]
+    subgraph ENTRY["Entrypoint & CLI"]
+        MAIN["xrpl_ingest/__main__.py"] --> CLI["xrpl_ingest/cli.py (build_parser, _main)"]
+    end
+
+    subgraph CORE["Core Sync & Data Pipeline"]
+        CFG["xrpl_ingest/config.py (Config, ENV_VARS)"]
+        ERR["xrpl_ingest/errors.py (IngestError hierarchy)"]
+        RNG["xrpl_ingest/ledger_ranges.py (parse_ranges, subtract)"]
+        SRC["xrpl_ingest/source.py (WsSource)"]
+        FET["xrpl_ingest/fetcher.py (RetryPolicy, prepare_ledger, persist_bundles)"]
+        TR["xrpl_ingest/transform.py (parse_ledger_result)"]
+        STO["xrpl_ingest/store.py (MongoStore, run_fenced_write)"]
+        BF["xrpl_ingest/backfill.py (run_backfill, _run_pool)"]
+        TL["xrpl_ingest/tail.py (tail, _FencedTailStore)"]
+        REP["xrpl_ingest/repair.py (verify_range, repair_range, compare_ledger_payloads)"]
+        REC["xrpl_ingest/recovery.py (recover_jobs, _FencedStore)"]
+    end
+
+    subgraph SUP["Support & Operations (xrpl_ingest/support/)"]
+        FIL["files.py (load_env, range file)"]
+        LOG["logsetup.py (setup_logging, QueueListener)"]
+        RUN["runcontrol.py (InstanceLock, StopFlag, signals)"]
+        MON["monitor.py (DiskGuard, run_health, run_monitor)"]
+        DOC["doctor.py (run_doctor, run_config)"]
+        ALT["alerts.py (WebhookAlertDispatcher)"]
+    end
+
+    subgraph DEPLOY["Installer, Services & QA Tools"]
+        SH["install.sh + setup/*.sh + setup/*.py"]
+        SYS["deploy/systemd/*.service & *.timer"]
+        QA["tools/qa/{clio_driver.py, plumb.py, reliability_soak.py}"]
+        BM["tools/benchmarks/benchmark_ingest.py"]
+    end
+
+    CLI --> CFG
+    CLI --> BF
+    CLI --> TL
+    CLI --> REC
+    CLI --> REP
+    CLI --> STO
+    CLI --> SRC
+    CLI --> DOC
+    CLI --> MON
+    CLI --> RUN
+
+    CFG --> FIL
+    CFG --> LOG
+    BF --> SRC
+    BF --> FET
+    BF --> STO
+    BF --> RNG
+    BF --> RUN
+    BF --> MON
+    TL --> FET
+    REC --> BF
+    REC --> REP
+    REC --> FET
+    REC --> RNG
+    REP --> FET
+    REP --> TR
+    REP --> RNG
+    FET --> TR
+    SRC --> FET
+    STO --> RNG
+
+    DOC --> STO
+    DOC --> MON
+    DOC --> FIL
+    DOC --> RUN
+    MON --> STO
+    MON --> SRC
+    MON --> ALT
+    RUN --> FIL
+
+    SH -.-> SYS
+    SYS -.-> MAIN
+    QA -.-> CLI
+    BM -.-> BF
 ```
 
-See [Architecture Reference](docs/00_OVERVIEW/ARCHITECTURE.md) and [Data Models](docs/01_SPECS/DATA_MODELS.md) for full details.
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the complete 15-section technical architecture reference and file responsibility table, and [docs/01_SPECS/DATA_MODELS.md](docs/01_SPECS/DATA_MODELS.md) for collection schemas.
 
 ---
 
@@ -264,7 +330,7 @@ python tools/benchmarks/benchmark_ingest.py --ledgers 300 --transactions 20
 ## Documentation
 
 - [Documentation Index](docs/README.md)
-- [Architecture](docs/00_OVERVIEW/ARCHITECTURE.md)
+- [Architecture](docs/ARCHITECTURE.md)
 - [Data Models](docs/01_SPECS/DATA_MODELS.md)
 - [Environment Variables](docs/04_OPERATIONS/ENVIRONMENT_VARS.md)
 - [Linux Deployment Guide](docs/04_OPERATIONS/LINUX_DEPLOYMENT_GUIDE.md) & [Rollback Guide](docs/04_OPERATIONS/LINUX_ROLLBACK_GUIDE.md)
