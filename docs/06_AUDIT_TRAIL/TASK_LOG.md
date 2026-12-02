@@ -79,3 +79,7 @@
 ## 2026-12-02 — Sliding-Window Cap (20) on `ledger_progress` in `last_processed_block_no`
 - Added `MongoStore.prune_ledger_progress(keep=20)` (sharing `_prune_progress` with `prune_verified_ledger_progress(keep=10)`) and called it from `save_ledger_bundles` and `record_ledger_attempt` in `xrpl_ingest/store.py`.
 - Added regression test `test_save_ledger_bundle_retains_at_most_twenty_progress_docs` in `tests/test_store.py`.
+
+## 2026-12-03 — Automatic Failed-Ledger Retry Inside `tail`
+- Added `_auto_retry_failed` to `xrpl_ingest/tail.py` so live `tail` automatically re-ingests ledgers from `failed_transactions` every 60s or immediately when `>= 100` failed ledgers are queued (up to 100 per sweep, lease-fenced via `_FencedTailStore`).
+- Added unit tests `test_tail_auto_retries_failed_ledgers_after_interval` and `test_tail_auto_retries_immediately_at_100_failed_threshold` in `tests/test_tail.py` (`31 passed`).

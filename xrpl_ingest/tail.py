@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from typing import Any, Callable, Optional, Tuple
 
 from pymongo.errors import PyMongoError
@@ -14,6 +15,8 @@ from .fetcher import RetryPolicy, Sleep, ingest_ledger
 log = logging.getLogger(__name__)
 
 BIG_GAP = 1000  # ledgers behind before we suggest a backfill
+DEFAULT_RETRY_FAILED_INTERVAL = 60.0
+DEFAULT_FAILED_BATCH_LIMIT = 100
 
 
 class _FencedTailStore:
@@ -56,10 +59,47 @@ def start_after(highest_stored: int, latest: int) -> int:
     return latest - 1
 
 
+async def _auto_retry_failed(
+    source: Any,
+    store: Any,
+    retry: RetryPolicy,
+    stop_check: Callable[[], bool],
+    *,
+    batch_limit: int,
+    last_retry_at: float,
+    interval: float,
+    now: float,
+) -> float:
+    """Automatically re-ingest failed ledgers when >= batch_limit are queued or interval has elapsed."""
+    list_failed = getattr(store, "list_failed", None)
+    if list_failed is None:
+        return last_retry_at
+    failed = await asyncio.to_thread(list_failed)
+    if not failed:
+        return now if now - last_retry_at >= interval else last_retry_at
+    if len(failed) < batch_limit and now - last_retry_at < interval:
+        return last_retry_at
+
+    batch = failed[:batch_limit]
+    log.info("tail auto-retry: processing %d/%d failed ledger(s)", len(batch), len(failed))
+    recovered = 0
+    for idx in batch:
+        if stop_check():
+            break
+        res = await ingest_ledger(source, store, idx, retry, clear_failure=True)
+        if res.ok:
+            recovered += 1
+    log.info("tail auto-retry: recovered %d/%d ledger(s)", recovered, len(batch))
+    return now
+
+
 async def tail(source: Any, store: Any, retry: RetryPolicy, *, poll_interval: float,
                stop_check: Callable[[], bool], sleep: Sleep = asyncio.sleep,
                max_iterations: Optional[int] = None,
-               owner: Optional[Tuple[str, int, Callable[[], None]]] = None) -> int:
+               owner: Optional[Tuple[str, int, Callable[[], None]]] = None,
+               retry_failed_interval: float = DEFAULT_RETRY_FAILED_INTERVAL,
+               failed_batch_limit: int = DEFAULT_FAILED_BATCH_LIMIT,
+               clock: Callable[[], float] = time.monotonic) -> int:
     """Run until stop_check() is true (or max_iterations, for tests). Returns last checkpoint.
 
     A ledger that fails all retries is recorded in the failed collection and the checkpoint
@@ -83,6 +123,7 @@ async def tail(source: Any, store: Any, retry: RetryPolicy, *, poll_interval: fl
     iterations = 0
     node_failures = 0
     stalls = 0
+    last_failed_retry = clock()
 
     while not stop_check():
         if max_iterations is not None and iterations >= max_iterations:
@@ -120,6 +161,13 @@ async def tail(source: Any, store: Any, retry: RetryPolicy, *, poll_interval: fl
                 log.info("no checkpoint and no stored ledgers; starting at ledger %d", latest)
 
         if latest <= last:
+            last_failed_retry = await _auto_retry_failed(
+                source, store, retry, stop_check,
+                batch_limit=failed_batch_limit,
+                last_retry_at=last_failed_retry,
+                interval=retry_failed_interval,
+                now=clock(),
+            )
             await sleep(poll_interval)
             continue
 
@@ -149,4 +197,11 @@ async def tail(source: Any, store: Any, retry: RetryPolicy, *, poll_interval: fl
                 await asyncio.to_thread(store.set_checkpoint, idx)
             except PyMongoError as e:
                 log.warning("checkpoint write failed at %d (%s); will catch up", idx, redact_url(str(e)))
+        last_failed_retry = await _auto_retry_failed(
+            source, store, retry, stop_check,
+            batch_limit=failed_batch_limit,
+            last_retry_at=last_failed_retry,
+            interval=retry_failed_interval,
+            now=clock(),
+        )
     return last

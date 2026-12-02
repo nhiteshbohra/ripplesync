@@ -375,3 +375,30 @@ def test_stop_flag_during_unrecorded_failure_backoff(store, monkeypatch):
                             stop_check=lambda: stopped["v"], sleep=sleep, max_iterations=10))
     assert last == 98 and store.get_checkpoint() == 98
     assert src.calls == [99]  # Mongo retries do not download the ledger again
+
+
+def test_tail_auto_retries_failed_ledgers_after_interval(store):
+    store.set_checkpoint(98)
+    src = FakeSource({99: [RpcError("lgrNotFound"), make_result(99)]}, latest=100)
+    ticks = iter([0.0, 0.0, 65.0])  # initial, after iter 1 (too soon), after iter 2 (>= 60s)
+    last = asyncio.run(tail(src, store, FAST_RETRY, poll_interval=0.0,
+                            stop_check=lambda: False, sleep=lambda _: no_sleep(None),
+                            max_iterations=2, retry_failed_interval=60.0,
+                            clock=lambda: next(ticks, 65.0)))
+    assert last == 100
+    assert store.list_failed() == []
+    assert store.ledgers.find_one({"block_number": 99}) is not None
+
+
+def test_tail_auto_retries_immediately_at_100_failed_threshold(store):
+    for n in range(1, 101):
+        store.record_failure(n, "transient")
+    store.set_checkpoint(100)
+    src = FakeSource(latest=100)
+    last = asyncio.run(tail(src, store, FAST_RETRY, poll_interval=0.0,
+                            stop_check=lambda: False, sleep=lambda _: no_sleep(None),
+                            max_iterations=1, retry_failed_interval=3600.0,
+                            failed_batch_limit=100, clock=lambda: 0.0))
+    assert last == 100
+    assert store.list_failed() == []
+    assert store.ledgers.count_documents({}) == 100
