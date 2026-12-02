@@ -68,3 +68,6 @@
 ## 2026-12-02 — README Complete CLI Command Reference
 - Expanded `## CLI Usage` in `README.md` with a complete table of all 13 `python -m xrpl_ingest` commands, flags/defaults, graceful stop rules, and exit codes (`0`–`6`, `130`).
 - Verified against `python -m xrpl_ingest <cmd> --help` and `git diff --check`.
+
+## 2026-12-02 — README Easy Installation & Setup Guide
+- Replaced `## Quick Start` with a step-by-step `## Installation & Setup` guide in `README.md` covering MongoDB `rs0` initialization, automated `install.sh` (`--check`, `--mode test`, `--mode server`, `--yes`, `--skip-tests`, `--trial`), manual `.venv` + `.env` setup, `doctor`/`status`/`tail`/`backfill` startup, and `systemd` management.

@@ -219,39 +219,97 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the complete 15-section tec
 
 ---
 
-## Quick Start
+## Installation & Setup
 
-### 1. Clone & Install Dependencies
+### Step 1: Clone the Repository
 
 ```bash
 git clone https://github.com/nhiteshbohra/ripplesync.git
 cd ripplesync
-python3.12 -m venv .venv
-source .venv/bin/activate
-# Reproducible Linux x86_64 CPython 3.12 (runtime + test, hash-locked)
-pip install --require-hashes --only-binary=:all: -r requirements-linux-py312-x86_64.lock
-
-# Or range-based: runtime only (requirements.txt) or runtime + tests (requirements-dev.txt)
-# pip install -r requirements-dev.txt
 ```
 
-### 2. Automated Linux Setup (Test or Server Mode)
+### Step 2: Ensure MongoDB Replica Set (`rs0`)
 
-Enable a single-node replica set on local MongoDB if not already configured (`/etc/mongod.conf` → `replication: { replSetName: "rs0" }` + `rs.initiate()`), then run:
+RippleSync requires a transaction-capable MongoDB replica set (or sharded cluster). On a single-node local MongoDB server:
 
 ```bash
-# Small test setup (pruned xrpld + xrpl_test DB + systemd units + live trial)
+# In /etc/mongod.conf, add:
+# replication:
+#   replSetName: "rs0"
+sudo systemctl restart mongod
+mongosh --eval 'rs.initiate()'
+```
+
+### Step 3: Choose Your Setup Path
+
+#### Option A — Automated Linux Install (`install.sh`, Recommended)
+
+Run as your normal user (the script prompts for `sudo` only when needed; re-running is safe):
+
+```bash
+# 1. Inspect hardware, Python, MongoDB, and xrpld without making changes
+bash install.sh --check
+
+# 2a. Small test server (pruned xrpld ~2h history + systemd services + live trial)
 MONGO_URI="mongodb://127.0.0.1:27017/?replicaSet=rs0" bash install.sh --mode test
 
-# Full-history server setup (~64 GB RAM, ~39 TB NVMe XFS)
+# 2b. Full-history production server (~64 GB RAM, ~39 TB NVMe XFS)
 MONGO_URI="mongodb://127.0.0.1:27017/?replicaSet=rs0" bash install.sh --mode server
 ```
 
-*(On newer Ubuntu releases outside the `20.04/22.04/24.04` matrix, pass `FORCE=1`.)*
+Useful `install.sh` flags & environment overrides:
+- `--yes` — accept all defaults non-interactively
+- `--skip-tests` — skip the post-install `pytest` run
+- `--trial` — re-run the real-data live trial (`--mode test`)
+- `FORCE=1` — bypass OS/hardware matrix checks (e.g., newer Ubuntu releases)
+- `DB_PATH=/data/xrpld/nudb` — custom `xrpld` NuDB path
 
-### 3. Manual Configuration
+#### Option B — Manual / Developer Setup (Local Work & Testing)
 
-Copy `.env.example` to `.env` (`chmod 600 .env`) and set `MONGO_URI`, `DB_NAME`, and `SERVERS`. See [Environment Variables](docs/04_OPERATIONS/ENVIRONMENT_VARS.md) for all options.
+```bash
+# 1. Create a Python 3.12 virtual environment
+python3.12 -m venv .venv
+source .venv/bin/activate
+
+# 2. Install dependencies
+# Reproducible Linux x86_64 CPython 3.12 (runtime + tests, hash-locked):
+pip install --require-hashes --only-binary=:all: -r requirements-linux-py312-x86_64.lock
+# Or range-based (runtime only: requirements.txt | runtime + tests: requirements-dev.txt):
+# pip install -r requirements-dev.txt
+
+# 3. Configure environment
+cp .env.example .env
+chmod 600 .env
+```
+
+Edit `.env` to match your environment (see [Environment Variables](docs/04_OPERATIONS/ENVIRONMENT_VARS.md) for all options):
+- `MONGO_URI=mongodb://127.0.0.1:27017/?replicaSet=rs0` *(or set `MONGO_URI_FILE` to keep credentials out of `.env`)*
+- `DB_NAME=xrpl_data_collection`
+- `SERVERS=ws://127.0.0.1:6006`
+- `EXPECTED_NETWORK_ID=0` *(`0` = XRPL mainnet; prevents accidental testnet mixing)*
+
+### Step 4: Verify & Start Syncing
+
+```bash
+# 1. Verify Python, dependencies, MongoDB rs0, and xrpld connectivity
+python -m xrpl_ingest doctor
+
+# 2. Check effective (redacted) config and node/DB status
+python -m xrpl_ingest config
+python -m xrpl_ingest status
+
+# 3. Start live synchronization (or run a historical backfill)
+python -m xrpl_ingest tail
+python -m xrpl_ingest backfill --start 32570 --end 100000
+```
+
+If you installed `systemd` services via `install.sh`:
+
+```bash
+sudo systemctl status xrpl-tail
+sudo systemctl restart xrpl-tail
+journalctl -u xrpl-tail -f
+```
 
 ---
 
