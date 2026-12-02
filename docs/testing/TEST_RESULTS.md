@@ -6,7 +6,8 @@
 
 | Check | Command | Result | Notes / Limitations |
 |---|---|---|---|
-| **Baseline & Full Pytest Suite** | `.venv/bin/python -m pytest -rs -q` | **968 passed, 2 skipped** (`39.74s`) | Skipped: `test_doctor.py:227` and `test_stopflag.py:198` (`os.name != "nt"`). |
+| **Baseline & Full Pytest Suite (Linux)** | `.venv/bin/python -m pytest -rs -q` | **968 passed, 2 skipped** (`39.74s`) | The 2 Linux skips (`test_doctor.py:227`, `test_stopflag.py:198`) are Windows-only and executed on `windows-latest` below. |
+| **Windows-Specific Tests (`windows-latest` CI)** | `python -m pytest tests/test_doctor.py::test_env_permissions_not_checked_on_windows tests/test_stopflag.py::test_sigbreak_is_a_graceful_stop -rs -v` | **2 passed, 0 skipped** (`0.19s`) | GitHub Actions run `46830234644`, job `143285190532`, `win32` Python `3.12.10`. **Zero unexecuted tests across Linux + Windows.** |
 | **QA Imports & Link Checker** | `.venv/bin/python -m pytest tests/test_repo_links_and_qa_imports.py -v` | **2 passed** (`0.06s`) | Verified `tools.qa.plumb` import & `0` broken local Markdown links. |
 | **Operator Journeys (B–E)** | `.venv/bin/python -m pytest tests/test_operator_journeys.py -v` | **3 passed** (`20.38s`) | Real MongoDB `rs0` + `FakeXrpld` + subprocess CLI (`backfill`, `tail` overlap, redaction). |
 | **Crash Recovery & Index Integrity** | `.venv/bin/python -m pytest tests/test_crash_and_integrity.py -v` | **6 passed** (`8.59s`) | `SIGKILL` mid-backfill, lease expiry/takeover, partial write without commit marker, concurrent `tail` lock, unique indexes, empty/150-tx/malformed ledgers. |
