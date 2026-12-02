@@ -5,6 +5,7 @@ Documentation index for **RippleSync** (`xrpl_ingest`).
 ## Architecture & Specifications
 - [ARCHITECTURE.md](./ARCHITECTURE.md) — Complete system & source-code architecture, diagrams, and file reference table
 - [DATA_MODELS.md](./01_SPECS/DATA_MODELS.md) — MongoDB collections, indexes, and ER diagram
+- [INVESTIGATION_LAST_PROCESSED_BLOCK_NO.md](./03_DECISIONS/INVESTIGATION_LAST_PROCESSED_BLOCK_NO.md) — Architectural decision to keep `last_processed_block_no` separate from `block_number`
 
 ## `02_DEVELOPMENT/`
 - [LINUX_IMPLEMENTATION_PLAN.md](./02_DEVELOPMENT/LINUX_IMPLEMENTATION_PLAN.md) — Linux hardening and reliability plan
