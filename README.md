@@ -1,12 +1,14 @@
 # RippleSync
 
-**Lossless, crash-safe XRP Ledger (XRPL) history backfill and live-stream ingestion from your own `xrpld` node into MongoDB.**
+**An independent data-ingestion and indexing pipeline for Ripple ecosystem developers working with the XRP Ledger (XRPL).** Backfill historical ledgers, stream validated ledgers, and store ledger, transaction, and metadata records in MongoDB with resumable processing and gap recovery.
 
 [![CI](https://github.com/nhiteshbohra/ripplesync/actions/workflows/ci.yml/badge.svg)](https://github.com/nhiteshbohra/ripplesync/actions/workflows/ci.yml)
 ![Python 3.12](https://img.shields.io/badge/python-3.12-blue.svg)
 ![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)
 
-`xrpl_ingest` copies validated XRP Ledger headers, transactions, and full transaction metadata from an operator's own `xrpld` node into MongoDB via WebSocket JSON-RPC (API v2). It supports parallel historical backfill, continuous live `tail`, transaction-fenced worker leases, automated gap recovery, and deep payload verification.
+> **Disclaimer:** RippleSync is an independent open-source project and is **not affiliated with, endorsed by, or sponsored by Ripple Labs**. It is a data-ingestion and indexing pipeline for developers—not a wallet, exchange, or XRP price/trading tracker.
+
+`xrpl_ingest` copies validated XRP Ledger (XRPL) headers, transactions, and full transaction metadata from an operator's own `xrpld` node into MongoDB via WebSocket JSON-RPC (API v2). It supports parallel historical backfill, continuous live `tail`, transaction-fenced worker leases, automated gap recovery, and deep payload verification.
 
 ---
 
@@ -38,12 +40,18 @@ See [System Architecture](docs/00_OVERVIEW/SYSTEM_ARCHITECTURE.md) and [Data Mod
 
 ---
 
-## Prerequisites & Supported Platforms
+## Prerequisites & System Requirements
 
 - **OS:** Linux (`x86_64` Ubuntu 20.04/22.04/24.04+ or Debian 11/12 with `systemd`)
 - **Python:** CPython `3.12` (tested; managed automatically via `uv` or `apt` by `install.sh`)
 - **MongoDB:** `7.0` or `8.0` configured as a **replica set** (`rs0`) or sharded cluster (standalone MongoDB is rejected for fenced ingestion)
 - **XRPL Node:** Local `xrpld` / `rippled` with WebSocket JSON-RPC enabled (default `ws://127.0.0.1:6006`)
+
+| Tier | RAM | CPU | Storage | Notes |
+|---|---|---|---|---|
+| **Test / Development** *(verified)* | 16 GB+ | 4+ cores | 50 GB+ SSD | Pruned `xrpld` (~2h recent history) + `xrpl_test` DB (~23 MB for 33 ledgers). |
+| **Recommended (Multi-process)** | 24 GB+ | 8+ cores | NVMe SSD | Smooth concurrent `backfill` (`NUM_PROCESSES=4`) + MongoDB `rs0`. |
+| **Full-History Archival** *(unverified)* | 64 GB+ | 8+ cores | ~39 TB NVMe (XFS) | XRPLF `xrpld` full-history sizing guideline; not endurance-tested in this repo. |
 
 ---
 
@@ -155,6 +163,14 @@ python tests/benchmark_ingest.py --ledgers 300 --transactions 20
 - [Environment Variables](docs/04_OPERATIONS/ENVIRONMENT_VARS.md)
 - [Linux Deployment Guide](docs/04_OPERATIONS/LINUX_DEPLOYMENT_GUIDE.md) & [Rollback Guide](docs/04_OPERATIONS/LINUX_ROLLBACK_GUIDE.md)
 - [Changelog](docs/05_CHANGES/CHANGELOG.md)
+
+---
+
+## Known Limitations & Troubleshooting
+
+- **Standalone MongoDB fails closed:** `doctor` and all ingestion commands require a MongoDB replica set (`rs0`) or sharded cluster for transaction-fenced leases.
+- **Fresh `xrpld` 3.4.1-2 package `[node_db]` stanza:** `xrpld` ships with a default `[node_db]` (`online_delete=512`). On first setup, run `sudo python3 setup/edit_cfg.py /etc/xrpld/xrpld.cfg --db-path /var/lib/xrpld/db/nudb --history pruned --node-size medium --overwrite-existing` before rerunning `install.sh`.
+- **Unverified in production:** 24h/72h continuous soak, multi-host MongoDB failover contention, and automated firewall/MongoDB auth hardening have not been certified in production.
 
 ---
 
