@@ -1,4 +1,4 @@
-# Project Brief: XRPL Ingest (`xrpl_ingest`)
+# Project Brief: RippleSync (`xrpl_ingest`)
 
 ## Mission
 Ingest the full XRP Ledger history and live ledgers from a local `xrpld` node into MongoDB with idempotent upserts, durable gap recovery, transaction-fenced write ownership, and operational health checks.

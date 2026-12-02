@@ -1,12 +1,12 @@
-# Contributing to XRPL Ingest
+# Contributing to RippleSync
 
-Thank you for considering contributing to **XRPL Ingest** (`xrpl_ingest`).
+Thank you for considering contributing to **RippleSync** (`xrpl_ingest`).
 
 ## Development Setup
 
 ```bash
-git clone https://github.com/nhiteshbohra/xrpl-ingest.git
-cd xrpl-ingest
+git clone https://github.com/nhiteshbohra/ripplesync.git
+cd ripplesync
 python3.12 -m venv .venv
 source .venv/bin/activate
 pip install --require-hashes --only-binary=:all: -r requirements-linux-py312-x86_64.lock

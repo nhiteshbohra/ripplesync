@@ -1,8 +1,8 @@
-# XRPL Ingest
+# RippleSync
 
 **Lossless, crash-safe XRP Ledger (XRPL) history backfill and live-stream ingestion from your own `xrpld` node into MongoDB.**
 
-[![CI](https://github.com/nhiteshbohra/xrpl-ingest/actions/workflows/ci.yml/badge.svg)](https://github.com/nhiteshbohra/xrpl-ingest/actions/workflows/ci.yml)
+[![CI](https://github.com/nhiteshbohra/ripplesync/actions/workflows/ci.yml/badge.svg)](https://github.com/nhiteshbohra/ripplesync/actions/workflows/ci.yml)
 ![Python 3.12](https://img.shields.io/badge/python-3.12-blue.svg)
 ![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)
 
@@ -10,7 +10,7 @@
 
 ---
 
-## Why XRPL Ingest?
+## Why RippleSync?
 
 - **No public-node rate limits:** Connects directly to your own local `xrpld` / `rippled` node instead of rate-limited public endpoints, with `network_id` validation to prevent mixed-network data.
 - **Lossless & crash-safe:** Writes transactions and metadata before writing the ledger document (commit marker). A crash mid-ledger never leaves a range falsely marked complete.
@@ -52,8 +52,8 @@ See [System Architecture](docs/00_OVERVIEW/SYSTEM_ARCHITECTURE.md) and [Data Mod
 ### 1. Clone & Install Dependencies
 
 ```bash
-git clone https://github.com/nhiteshbohra/xrpl-ingest.git
-cd xrpl-ingest
+git clone https://github.com/nhiteshbohra/ripplesync.git
+cd ripplesync
 python3.12 -m venv .venv
 source .venv/bin/activate
 pip install --require-hashes --only-binary=:all: -r requirements-linux-py312-x86_64.lock

@@ -7,7 +7,7 @@
   <text x="201" y="127" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="16" font-weight="600" fill="#38BDF8">PYTHON 3.12 · MONGODB</text>
 
   <!-- Title & Tagline -->
-  <text x="96" y="216" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="68" font-weight="800" fill="#F8FAFC" letter-spacing="-1">XRPL Ingest</text>
+  <text x="96" y="216" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="68" font-weight="800" fill="#F8FAFC" letter-spacing="-1">RippleSync</text>
   <text x="96" y="274" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="28" font-weight="400" fill="#94A3B8">Lossless, crash-safe XRP Ledger history &amp; live-stream ingestion</text>
   <text x="96" y="312" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="28" font-weight="400" fill="#94A3B8">from your own xrpld node into MongoDB.</text>
 
