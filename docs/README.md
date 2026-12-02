@@ -1,22 +1,15 @@
-# Project Documentation (`docs/`)
+# RippleSync Documentation (`docs/`)
 
-Organized documentation index for RippleSync (`xrpl_ingest`).
+Documentation index for **RippleSync** (`xrpl_ingest`).
 
 ## `00_OVERVIEW/`
-- [PROJECT_BRIEF.md](./00_OVERVIEW/PROJECT_BRIEF.md) — Mission, technology stack, and scope
-- [SYSTEM_ARCHITECTURE.md](./00_OVERVIEW/SYSTEM_ARCHITECTURE.md) — System topology, Mermaid diagram, and module map
-- [ARCHITECTURE.md](./00_OVERVIEW/ARCHITECTURE.md) — Detailed architecture and pipeline design
-- [LEGACY_REVIEW.md](./00_OVERVIEW/LEGACY_REVIEW.md) — Comparison of legacy scripts vs current `xrpl_ingest`
+- [ARCHITECTURE.md](./00_OVERVIEW/ARCHITECTURE.md) — System architecture, pipeline flow, package layout, and component design
 
 ## `01_SPECS/`
 - [DATA_MODELS.md](./01_SPECS/DATA_MODELS.md) — MongoDB collections, indexes, and ER diagram
 
 ## `02_DEVELOPMENT/`
 - [LINUX_IMPLEMENTATION_PLAN.md](./02_DEVELOPMENT/LINUX_IMPLEMENTATION_PLAN.md) — Linux hardening and reliability plan
-- [TODO.md](./02_DEVELOPMENT/TODO.md) — Tracked tasks and intentional design boundaries
-
-## `03_DECISIONS/`
-- [DECISIONS.md](./03_DECISIONS/DECISIONS.md) — Architectural and design decisions
 
 ## `04_OPERATIONS/`
 - [ENVIRONMENT_VARS.md](./04_OPERATIONS/ENVIRONMENT_VARS.md) — Environment variable reference
@@ -29,8 +22,9 @@ Organized documentation index for RippleSync (`xrpl_ingest`).
 
 ## `06_AUDIT_TRAIL/`
 - [TASK_LOG.md](./06_AUDIT_TRAIL/TASK_LOG.md) — Session-by-session verification and task log
-- [FINAL_QA_REPORT.md](./06_AUDIT_TRAIL/FINAL_QA_REPORT.md) — QA report
-- [LINUX_BUG_REGISTER.md](./06_AUDIT_TRAIL/LINUX_BUG_REGISTER.md) — Linux bug register
-- [LINUX_PRODUCTION_AUDIT.md](./06_AUDIT_TRAIL/LINUX_PRODUCTION_AUDIT.md) — Linux production audit
-- [LINUX_TEST_RESULTS.md](./06_AUDIT_TRAIL/LINUX_TEST_RESULTS.md) — Historical WSL Linux test results
-- [SESSION_LOG.md](./06_AUDIT_TRAIL/SESSION_LOG.md) — Historical development session log
+
+## `archive/` (Historical Audit & Test Evidence)
+- [FINAL_QA_REPORT.md](./archive/FINAL_QA_REPORT.md) — Historical QA report
+- [LINUX_BUG_REGISTER.md](./archive/LINUX_BUG_REGISTER.md) — Historical Linux bug register
+- [LINUX_PRODUCTION_AUDIT.md](./archive/LINUX_PRODUCTION_AUDIT.md) — Historical Linux production audit
+- [LINUX_TEST_RESULTS.md](./archive/LINUX_TEST_RESULTS.md) — Historical WSL Linux test results

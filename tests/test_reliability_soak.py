@@ -2,7 +2,7 @@ import asyncio
 import json
 from types import SimpleNamespace
 
-from reliability_soak import _run
+from tools.qa.reliability_soak import _run
 from xrpl_ingest.store import MongoStore
 
 

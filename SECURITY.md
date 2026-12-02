@@ -2,7 +2,7 @@
 
 ## Reporting a Vulnerability
 
-If you discover a security vulnerability in **XRPL Ingest**, please do **not** open a public GitHub issue.
+If you discover a security vulnerability in **RippleSync**, please do **not** open a public GitHub issue.
 Instead, report it privately via GitHub Security Advisories on the repository or contact the maintainer directly.
 
 ## Operational Security Guidelines

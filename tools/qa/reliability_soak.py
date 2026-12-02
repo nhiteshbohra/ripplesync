@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from xrpl_ingest.backfill import discover_node, retry_policy
 from xrpl_ingest.config import Config, FIRST_LEDGER, redact_url

@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from reviews import _clio_driver as driver
+from tools.qa import clio_driver as driver
 
 
 @pytest.fixture

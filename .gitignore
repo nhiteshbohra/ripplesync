@@ -54,9 +54,6 @@ ripple blockchain pastcode/
 project_map
 USER_CHAOS_REVIEW.md
 
-# Local chaos-review report and reproduction script
-reviews
-!reviews/
-reviews/*
-!reviews/_clio_driver.py
+# Local QA review artifacts
+reviews/
 !reviews/_plumb.py

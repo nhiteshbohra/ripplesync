@@ -52,3 +52,9 @@
 - Implemented approved **XRPL Ingest** (`xrpl-ingest`) branding:
   - Rewrote `README.md` (SEO-optimized, concise developer-first structure linking to `docs/`).
   - Added `LICENSE` (MIT), `CONTRIBUTING.md`, `SECURITY.md`, `.github/ISSUE_TEMPLATE/{bug_report.md,feature_request.md}`, `.github/PULL_REQUEST_TEMPLATE.md`, and `docs/assets/social-preview.svg`.
+
+## 2026-12-02 — Test Branch Cleanup, Dependency Consolidation & Tooling Organization
+- Split `requirements.txt` (runtime only) and `requirements-dev.txt` (dev/tests); removed obsolete Windows `requirements-lock.txt`; retained `requirements-linux-py312-x86_64.lock`.
+- Moved standalone QA/benchmark tools out of `reviews/` and `tests/` into `tools/qa/` (`clio_driver.py`, `reliability_soak.py`) and `tools/benchmarks/` (`benchmark_ingest.py`); removed obsolete WSL1/Windows harnesses (`overnight_remaining.py`, `run_remaining_tests.py`, `wsl_real_sustained.py`).
+- Consolidated `docs/00_OVERVIEW/ARCHITECTURE.md`, moved historical audit reports to `docs/archive/`, fixed `SECURITY.md` branding, and verified all links in `README.md` and `docs/README.md`.
+- Verified `961 passed, 2 skipped` (`pytest -rs -q`), `compileall`, `bash -n`, `git diff --check`, and clean-venv `requirements-dev.txt` install.

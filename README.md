@@ -36,7 +36,7 @@ flowchart LR
     REPAIR["verify / reconcile"] --> SRC
 ```
 
-See [System Architecture](docs/00_OVERVIEW/SYSTEM_ARCHITECTURE.md) and [Data Models](docs/01_SPECS/DATA_MODELS.md) for full details.
+See [Architecture](docs/00_OVERVIEW/ARCHITECTURE.md) and [Data Models](docs/01_SPECS/DATA_MODELS.md) for full details.
 
 ---
 
@@ -64,7 +64,11 @@ git clone https://github.com/nhiteshbohra/ripplesync.git
 cd ripplesync
 python3.12 -m venv .venv
 source .venv/bin/activate
+# Reproducible Linux x86_64 CPython 3.12 (runtime + test, hash-locked)
 pip install --require-hashes --only-binary=:all: -r requirements-linux-py312-x86_64.lock
+
+# Or range-based: runtime only (requirements.txt) or runtime + tests (requirements-dev.txt)
+# pip install -r requirements-dev.txt
 ```
 
 ### 2. Automated Linux Setup (Test or Server Mode)
@@ -133,7 +137,7 @@ XRPL_INGEST_NO_INTEGRATION=1 python -m pytest -rs -q
 python -m pytest -rs -q
 
 # Synthetic throughput benchmark (writes only to a throwaway DB)
-python tests/benchmark_ingest.py --ledgers 300 --transactions 20
+python tools/benchmarks/benchmark_ingest.py --ledgers 300 --transactions 20
 ```
 
 ---
@@ -145,9 +149,13 @@ python tests/benchmark_ingest.py --ledgers 300 --transactions 20
 │   └── support/          # Config/env helpers, doctor, monitor, alerts, runcontrol, logging
 ├── setup/                # Linux installer helpers (common.sh, envfile.py, edit_cfg.py, xrpld_check.py)
 ├── deploy/systemd/       # Systemd service & timer templates
-├── tests/                # Unit, integration, crash-recovery, and benchmark tests
-├── docs/                 # Architecture, data models, operations, decisions, changelog, audit trail
+├── tests/                # Unit, integration, and crash-recovery tests
+├── tools/                # Standalone QA drivers (tools/qa/) & benchmarks (tools/benchmarks/)
+├── docs/                 # Architecture, data models, operations, changelog, audit trail, archive
 ├── install.sh            # Automated Linux installer
+├── requirements.txt      # Runtime dependencies
+├── requirements-dev.txt  # Development & test dependencies
+├── requirements-linux-py312-x86_64.lock  # Hash-locked Linux x86_64 CPython 3.12 dependencies
 ├── CONTRIBUTING.md       # Contribution workflow and coding standards
 ├── SECURITY.md           # Security policy and operational hardening
 └── LICENSE               # MIT License
@@ -158,7 +166,7 @@ python tests/benchmark_ingest.py --ledgers 300 --transactions 20
 ## Documentation
 
 - [Documentation Index](docs/README.md)
-- [System Architecture](docs/00_OVERVIEW/SYSTEM_ARCHITECTURE.md)
+- [Architecture](docs/00_OVERVIEW/ARCHITECTURE.md)
 - [Data Models](docs/01_SPECS/DATA_MODELS.md)
 - [Environment Variables](docs/04_OPERATIONS/ENVIRONMENT_VARS.md)
 - [Linux Deployment Guide](docs/04_OPERATIONS/LINUX_DEPLOYMENT_GUIDE.md) & [Rollback Guide](docs/04_OPERATIONS/LINUX_ROLLBACK_GUIDE.md)
