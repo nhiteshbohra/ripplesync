@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640" role="img" aria-label="XRPL Ingest — Lossless XRP Ledger to MongoDB Pipeline">
+  <rect width="1280" height="640" fill="#0F172A"/>
+  <rect x="48" y="48" width="1184" height="544" rx="16" fill="#111827" stroke="#1E293B" stroke-width="2"/>
+
+  <!-- Top tag -->
+  <rect x="96" y="104" width="210" height="36" rx="6" fill="#0EA5E9" fill-opacity="0.14" stroke="#38BDF8" stroke-opacity="0.4"/>
+  <text x="201" y="127" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="16" font-weight="600" fill="#38BDF8">PYTHON 3.12 · MONGODB</text>
+
+  <!-- Title & Tagline -->
+  <text x="96" y="216" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="68" font-weight="800" fill="#F8FAFC" letter-spacing="-1">XRPL Ingest</text>
+  <text x="96" y="274" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="28" font-weight="400" fill="#94A3B8">Lossless, crash-safe XRP Ledger history &amp; live-stream ingestion</text>
+  <text x="96" y="312" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="28" font-weight="400" fill="#94A3B8">from your own xrpld node into MongoDB.</text>
+
+  <!-- Pipeline Boxes -->
+  <g transform="translate(96, 384)">
+    <!-- xrpld -->
+    <rect x="0" y="0" width="280" height="120" rx="12" fill="#1E293B" stroke="#334155" stroke-width="2"/>
+    <text x="140" y="50" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="24" font-weight="700" fill="#F8FAFC">xrpld Node</text>
+    <text x="140" y="84" text-anchor="middle" font-family="system-ui, sans-serif" font-size="17" fill="#94A3B8">Local WS JSON-RPC v2</text>
+
+    <!-- Arrow 1 -->
+    <line x1="292" y1="60" x2="368" y2="60" stroke="#38BDF8" stroke-width="3"/>
+    <polygon points="368,52 384,60 368,68" fill="#38BDF8"/>
+
+    <!-- xrpl_ingest -->
+    <rect x="396" y="0" width="300" height="120" rx="12" fill="#0C4A6E" stroke="#38BDF8" stroke-width="2"/>
+    <text x="546" y="50" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="24" font-weight="700" fill="#F0F9FF">xrpl_ingest</text>
+    <text x="546" y="84" text-anchor="middle" font-family="system-ui, sans-serif" font-size="17" fill="#BAE6FD">Backfill · Tail · Verify · Recover</text>
+
+    <!-- Arrow 2 -->
+    <line x1="708" y1="60" x2="784" y2="60" stroke="#10B981" stroke-width="3"/>
+    <polygon points="784,52 800,60 784,68" fill="#10B981"/>
+
+    <!-- MongoDB -->
+    <rect x="812" y="0" width="276" height="120" rx="12" fill="#1E293B" stroke="#10B981" stroke-width="2"/>
+    <text x="950" y="50" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="24" font-weight="700" fill="#ECFDF5">MongoDB rs0</text>
+    <text x="950" y="84" text-anchor="middle" font-family="system-ui, sans-serif" font-size="17" fill="#6EE7B7">Fenced Transactions &amp; Indexes</text>
+  </g>
+</svg>

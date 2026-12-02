@@ -47,3 +47,8 @@
 - **Windows Cleanup:** Removed `install.cmd`, `install.ps1`, `deploy/windows/`, `tests/start_overnight.ps1`, `tests/windows_resource_snapshot.ps1`, and 2 dead Windows-only tests in `tests/test_environment_fixes.py`.
 - **Docs Organization:** Arranged all markdown files into `docs/` (`00_OVERVIEW/`, `01_SPECS/`, `02_DEVELOPMENT/`, `03_DECISIONS/`, `04_OPERATIONS/`, `05_CHANGES/`, `06_AUDIT_TRAIL/`) with [docs/README.md](file:///home/hitsh/projects/ripple%20blockchain/docs/README.md).
 - **Final Verification:** `.venv/bin/python -m pytest -rs -q` -> **957 passed, 2 skipped in 12.93s**; `git diff --check` -> **exit 0**.
+
+## 2026-12-02 — Public Branding, SEO, Governance Files & Social Preview
+- Implemented approved **XRPL Ingest** (`xrpl-ingest`) branding:
+  - Rewrote `README.md` (SEO-optimized, concise developer-first structure linking to `docs/`).
+  - Added `LICENSE` (MIT), `CONTRIBUTING.md`, `SECURITY.md`, `.github/ISSUE_TEMPLATE/{bug_report.md,feature_request.md}`, `.github/PULL_REQUEST_TEMPLATE.md`, and `docs/assets/social-preview.svg`.
