@@ -350,3 +350,16 @@ def test_rolling_reconciliation_persists_exact_checked_coverage(store):
     assert record["checked_ranges"] == [[201, 202], [205, 205]]
     saved = store.meta.find_one({"_id": "rolling_reconciliation"})
     assert saved["remaining_unverified"] == 1
+
+
+def test_mark_ledgers_verified_retains_only_last_ten_verified_progress_docs(store):
+    for n in range(100, 116):
+        store.save_ledger_bundle(*bundle(n, 0))
+    # Verify 100..114 (15 ledgers); leave 115 unverified
+    store.mark_ledgers_verified(100, 114)
+
+    verified = sorted(
+        d["ledger"] for d in store.meta.find({"kind": "ledger_progress", "verified": True}, {"ledger": 1})
+    )
+    assert verified == list(range(105, 115))  # only latest 10 retained (100..104 deleted)
+    assert store.pending_ledger_verifications(10) == [115]  # unverified preserved

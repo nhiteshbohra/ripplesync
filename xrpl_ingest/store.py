@@ -568,7 +568,7 @@ class MongoStore:
             upsert=True,
         )
 
-    def mark_ledgers_verified(self, start: int, end: int) -> None:
+    def mark_ledgers_verified(self, start: int, end: int, *, keep_recent: int = 10) -> None:
         if start > end:
             return
         self.meta.update_many(
@@ -578,6 +578,30 @@ class MongoStore:
                       "verified_at": _now(), "updated_at": _now()},
              "$unset": {"verification_reason": "", "verification_retry_at": ""}},
         )
+        self.prune_verified_ledger_progress(keep=keep_recent)
+
+    def prune_verified_ledger_progress(self, keep: int = 10) -> int:
+        """Retain only the latest `keep` verified ledger_progress docs; delete older ones."""
+        if keep < 0:
+            raise ValueError("keep must be non-negative")
+        if keep == 0:
+            return self.meta.delete_many(
+                {"kind": LEDGER_PROGRESS_KIND, "verified": True}
+            ).deleted_count
+        recent = list(
+            self.meta.find(
+                {"kind": LEDGER_PROGRESS_KIND, "verified": True},
+                {"ledger": 1, "_id": 0},
+            )
+            .sort("ledger", DESCENDING)
+            .limit(keep)
+        )
+        if len(recent) < keep:
+            return 0
+        cutoff = recent[-1]["ledger"]
+        return self.meta.delete_many(
+            {"kind": LEDGER_PROGRESS_KIND, "verified": True, "ledger": {"$lt": cutoff}}
+        ).deleted_count
 
     def pending_ledger_verifications(self, limit: int, *,
                                      now: Optional[datetime] = None) -> List[int]:

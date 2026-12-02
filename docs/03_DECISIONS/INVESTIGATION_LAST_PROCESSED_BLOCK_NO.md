@@ -57,7 +57,7 @@ Eliminating it into `block_number` (`self.ledgers`) breaks the non-sparse unique
 ---
 
 ## 6. Recommendation, Migration, Rollback & Testing
-- **Recommended Schema:** **Keep Option A** (`last_processed_block_no` separate). No migration is required, and existing `xrpl_test` / production data remains 100% compatible.
+- **Recommended Schema:** **Keep Option A** (`last_processed_block_no` separate), with bounded retention for `ledger_progress` documents: `MongoStore.mark_ledgers_verified()` calls `prune_verified_ledger_progress(keep=10)` so only the **last 10 verified `ledger_progress` documents** are retained as new ledgers are verified (while unverified `ledger_progress` documents remain until checked by `reconcile --rolling`).
 - **Migration / Rollback Strategy:** Not applicable (no schema change recommended). If an operator prefers a clearer collection name, `METADATA_COLLECTION` is already configurable in `.env`.
 - **Performance Implications:** Keeping `last_processed_block_no` separate avoids write amplification on `block_number` and allows `estimated_document_count()` (`O(1)`) on `block_number`.
 - **Regression Tests:** Already covered by `tests/test_store.py`, `tests/test_crash_and_integrity.py`, and `tests/test_adversarial_integrity.py`.
