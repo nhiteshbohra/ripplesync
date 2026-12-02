@@ -2,15 +2,19 @@
 from __future__ import annotations
 
 import logging
+import threading
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from pymongo import (ASCENDING, DESCENDING, MongoClient, ReturnDocument, ReplaceOne,
                      UpdateOne)
-from pymongo.errors import DuplicateKeyError
+from pymongo.errors import DuplicateKeyError, OperationFailure
+from pymongo.read_concern import ReadConcern
+from pymongo.read_preferences import ReadPreference
+from pymongo.write_concern import WriteConcern
 
 from .config import Config
-from .errors import ConfigError
+from .errors import ConfigError, StopRequested
 from .ledger_ranges import subtract
 
 log = logging.getLogger(__name__)
@@ -21,6 +25,33 @@ RECOVERY_KIND = "recovery_range"
 LEDGER_PROGRESS_KIND = "ledger_progress"
 TAIL_OWNER_ID = "live_tail_owner"
 TAIL_LEASE_SECONDS = 300
+BACKFILL_OWNER_ID = "backfill_owner"
+BACKFILL_LEASE_SECONDS = 300
+
+
+class _SessionCollection:
+    _SESSION_METHODS = {
+        "aggregate", "bulk_write", "count_documents", "delete_many", "delete_one",
+        "estimated_document_count", "find", "find_one", "find_one_and_update",
+        "insert_many", "insert_one", "replace_one", "update_many", "update_one",
+    }
+
+    def __init__(self, collection: Any, session_getter: Callable[[], Any]):
+        self._collection = collection
+        self._session_getter = session_getter
+
+    def __getattr__(self, name: str) -> Any:
+        method = getattr(self._collection, name)
+        if name not in self._SESSION_METHODS:
+            return method
+
+        def call(*args: Any, **kwargs: Any) -> Any:
+            session = self._session_getter()
+            if session is not None:
+                kwargs["session"] = session
+            return method(*args, **kwargs)
+
+        return call
 
 
 def _now() -> datetime:
@@ -48,14 +79,16 @@ class MongoStore:
     def __init__(self, client: Any, cfg: Config):
         self.client = client
         self.cfg = cfg
+        self._session_local = threading.local()
         db = client[cfg.db_name]
         if not db.write_concern.acknowledged:
             raise ConfigError("MongoDB writes must be acknowledged; remove w=0 from MONGO_URI")
-        self.ledgers = db[cfg.ledger_collection]
-        self.txs = db[cfg.tx_collection]
-        self.metas = db[cfg.meta_memos_collection]
-        self.failed = db[cfg.failed_collection]
-        self.meta = db[cfg.metadata_collection]
+        session_getter = lambda: getattr(self._session_local, "session", None)
+        self.ledgers = _SessionCollection(db[cfg.ledger_collection], session_getter)
+        self.txs = _SessionCollection(db[cfg.tx_collection], session_getter)
+        self.metas = _SessionCollection(db[cfg.meta_memos_collection], session_getter)
+        self.failed = _SessionCollection(db[cfg.failed_collection], session_getter)
+        self.meta = _SessionCollection(db[cfg.metadata_collection], session_getter)
 
     @classmethod
     def from_config(cls, cfg: Config, **client_options: Any) -> "MongoStore":
@@ -71,6 +104,70 @@ class MongoStore:
 
     def close(self) -> None:
         self.client.close()
+
+    def require_transaction_support(self) -> None:
+        hello = self.client.admin.command("hello")
+        if not hello.get("setName") and hello.get("msg") != "isdbgrid":
+            raise ConfigError(
+                "shared-worker lease fencing requires MongoDB replica-set or sharded "
+                "transaction support; configure it explicitly, no topology was changed")
+
+    def run_fenced_write(self, scope: str, owner_id: str, fencing_token: int,
+                         operation: Callable[[], Any]) -> Any:
+        """Commit a worker's writes only while its lease is current.
+
+        Updating the lease document in the same transaction serializes writes against
+        lease renewal and takeover. A preflight lease read alone cannot provide that
+        guarantee. MongoDB replica-set or sharded transactions are required.
+        """
+        if scope == "tail":
+            lease_query = {"_id": TAIL_OWNER_ID, "kind": "tail_owner",
+                           "worker_id": owner_id, "fencing_token": fencing_token}
+        elif scope == "recovery":
+            lease_query = {"_id": owner_id, "kind": RECOVERY_KIND, "status": "running",
+                           "fencing_token": fencing_token}
+        elif scope == "backfill":
+            lease_query = {"_id": BACKFILL_OWNER_ID, "kind": "backfill_owner",
+                           "worker_id": owner_id, "fencing_token": fencing_token}
+        else:
+            raise ValueError(f"unknown fenced-write scope: {scope}")
+
+        try:
+            with self.client.start_session() as session:
+                def transaction(active_session: Any) -> Any:
+                    result = self.meta.update_one(
+                        {**lease_query, "lease_until": {"$gt": _now()}},
+                        {"$inc": {"fenced_write_sequence": 1}},
+                        session=active_session,
+                    )
+                    if not result.matched_count:
+                        raise StopRequested(f"{scope} lease was lost before a database write")
+                    previous = getattr(self._session_local, "session", None)
+                    self._session_local.session = active_session
+                    try:
+                        return operation()
+                    finally:
+                        if previous is None:
+                            del self._session_local.session
+                        else:
+                            self._session_local.session = previous
+
+                return session.with_transaction(
+                    transaction,
+                    read_concern=ReadConcern("snapshot"),
+                    write_concern=WriteConcern("majority"),
+                    read_preference=ReadPreference.PRIMARY,
+                )
+        except OperationFailure as exc:
+            if exc.code in {20, 303, 40573}:
+                raise ConfigError(
+                    "fenced worker writes require MongoDB replica-set or sharded "
+                    "transaction support; no write was committed") from exc
+            raise
+        except NotImplementedError as exc:
+            raise ConfigError(
+                "fenced worker writes require MongoDB replica-set or sharded "
+                "transaction support; no write was committed") from exc
 
     def ensure_indexes(self) -> None:
         self.ledgers.create_index([("block_number", ASCENDING)], unique=True)
@@ -125,7 +222,9 @@ class MongoStore:
                     {"_id": self._ledger_progress_id(d["block_number"])},
                     {"$set": {"kind": LEDGER_PROGRESS_KIND, "ledger": d["block_number"],
                               "status": "ingested", "verified": False,
-                              "updated_at": now}},
+                              "updated_at": now},
+                     "$unset": {"verification_status": "", "verification_reason": "",
+                                "verification_retry_at": ""}},
                     upsert=True,
                 )
                 for d, _, _ in bundles
@@ -221,6 +320,56 @@ class MongoStore:
             {"$set": {"kind": CHUNK_KIND, "start": start, "end": end, "ok": ok,
                       "failed": failed, "completed_at": _now()}},
             upsert=True)
+
+    def claim_backfill_lease(self, worker_id: str, *, now: Optional[datetime] = None,
+                             lease_seconds: int = BACKFILL_LEASE_SECONDS) -> Optional[int]:
+        if lease_seconds < 1:
+            raise ValueError("lease_seconds must be >= 1")
+        now = now or _now()
+        try:
+            self.meta.update_one(
+                {"_id": BACKFILL_OWNER_ID},
+                {"$setOnInsert": {"kind": "backfill_owner", "lease_until": now}},
+                upsert=True,
+            )
+        except DuplicateKeyError:
+            pass
+        job = self.meta.find_one_and_update(
+            {"_id": BACKFILL_OWNER_ID, "kind": "backfill_owner",
+             "lease_until": {"$lte": now}},
+            {"$set": {"worker_id": worker_id,
+                      "lease_until": now + timedelta(seconds=lease_seconds),
+                      "updated_at": now},
+             "$inc": {"fencing_token": 1}},
+            return_document=ReturnDocument.AFTER,
+        )
+        return job.get("fencing_token") if job else None
+
+    def renew_backfill_lease(self, worker_id: str, fencing_token: int, *,
+                             now: Optional[datetime] = None,
+                             lease_seconds: int = BACKFILL_LEASE_SECONDS) -> bool:
+        if lease_seconds < 1:
+            raise ValueError("lease_seconds must be >= 1")
+        now = now or _now()
+        result = self.meta.update_one(
+            {"_id": BACKFILL_OWNER_ID, "kind": "backfill_owner",
+             "worker_id": worker_id, "fencing_token": fencing_token,
+             "lease_until": {"$gt": now}},
+            {"$set": {"lease_until": now + timedelta(seconds=lease_seconds),
+                      "updated_at": now}},
+        )
+        return result.matched_count == 1
+
+    def release_backfill_lease(self, worker_id: str, fencing_token: int, *,
+                               now: Optional[datetime] = None) -> bool:
+        now = now or _now()
+        result = self.meta.update_one(
+            {"_id": BACKFILL_OWNER_ID, "kind": "backfill_owner",
+             "worker_id": worker_id, "fencing_token": fencing_token},
+            {"$set": {"lease_until": now, "updated_at": now},
+             "$unset": {"worker_id": ""}},
+        )
+        return result.modified_count == 1
 
     def done_chunks(self, start: int, end: int) -> Set[Tuple[int, int]]:
         cur = self.meta.find({"kind": CHUNK_KIND, "start": {"$gte": start}, "end": {"$lte": end}},
@@ -425,8 +574,81 @@ class MongoStore:
         self.meta.update_many(
             {"kind": LEDGER_PROGRESS_KIND, "ledger": {"$gte": start, "$lte": end},
              "status": "ingested"},
-            {"$set": {"verified": True, "verified_at": _now(), "updated_at": _now()}},
+            {"$set": {"verified": True, "verification_status": "verified",
+                      "verified_at": _now(), "updated_at": _now()},
+             "$unset": {"verification_reason": "", "verification_retry_at": ""}},
         )
+
+    def pending_ledger_verifications(self, limit: int, *,
+                                     now: Optional[datetime] = None) -> List[int]:
+        if limit < 1:
+            raise ValueError("limit must be >= 1")
+        now = now or _now()
+        cursor = self.meta.find(
+            {"kind": LEDGER_PROGRESS_KIND, "status": "ingested", "verified": {"$ne": True},
+             "$or": [{"verification_retry_at": {"$exists": False}},
+                     {"verification_retry_at": {"$lte": now}}]},
+            {"ledger": 1, "_id": 0},
+        ).sort("ledger", ASCENDING).limit(limit)
+        return [doc["ledger"] for doc in cursor]
+
+    def count_unverified_ledgers(self) -> int:
+        return self.meta.count_documents(
+            {"kind": LEDGER_PROGRESS_KIND, "status": "ingested", "verified": {"$ne": True}})
+
+    def record_ledger_verification_failure(self, index: int, reason: str, *,
+                                           retry_after_seconds: float = 300) -> None:
+        if index < 0 or retry_after_seconds < 0:
+            raise ValueError("ledger index and retry delay must be non-negative")
+        now = _now()
+        self.meta.update_one(
+            {"_id": self._ledger_progress_id(index), "kind": LEDGER_PROGRESS_KIND,
+             "status": "ingested", "verified": {"$ne": True}},
+            {"$set": {"verification_status": "failed",
+                      "verification_reason": reason[:1000],
+                      "verification_retry_at": now + timedelta(seconds=retry_after_seconds),
+                      "updated_at": now}},
+        )
+
+    def record_rolling_reconciliation_pass(
+            self, *, checked_ledgers: List[int], verified_ledgers: List[int],
+            remaining_unverified: int, source_ranges: List[Tuple[int, int]],
+            node_checked: bool, stopped: bool = False) -> Dict[str, Any]:
+        if remaining_unverified < 0:
+            raise ValueError("remaining_unverified must be non-negative")
+        checked = sorted(set(checked_ledgers))
+        verified = sorted(set(verified_ledgers))
+        if not set(verified).issubset(checked):
+            raise ValueError("verified ledgers must be a subset of checked ledgers")
+        checked_ranges: List[List[int]] = []
+        for index in checked:
+            if checked_ranges and index == checked_ranges[-1][1] + 1:
+                checked_ranges[-1][1] = index
+            else:
+                checked_ranges.append([index, index])
+        if remaining_unverified == 0 and node_checked and not stopped:
+            status = "verified"
+        elif not node_checked or stopped:
+            status = "incomplete"
+        else:
+            status = "issues"
+        now = _now()
+        doc = {
+            "kind": "rolling_reconciliation", "status": status,
+            "checked_ledgers": checked, "verified_ledgers": verified,
+            "checked_ranges": checked_ranges,
+            "source_ranges": [list(r) for r in source_ranges],
+            "remaining_unverified": remaining_unverified,
+            "node_checked": node_checked, "stopped": stopped,
+            "last_checked_at": now,
+        }
+        self.meta.update_one(
+            {"_id": "rolling_reconciliation"},
+            {"$set": doc, "$setOnInsert": {"_id": "rolling_reconciliation",
+                                            "created_at": now}},
+            upsert=True,
+        )
+        return doc
 
     def record_reconciliation_pass(self, start: int, end: int, *,
                                    source_ranges: List[Tuple[int, int]],

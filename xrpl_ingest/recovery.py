@@ -21,7 +21,7 @@ class _FencedStore:
     """Reject recovery-worker writes after their database lease has been superseded."""
 
     _WRITE_METHODS = {
-        "clear_failure", "mark_ledgers_verified", "record_failure",
+        "clear_failure", "mark_chunk_done", "mark_ledgers_verified", "record_failure",
         "record_ledger_attempt", "save_ledger_bundle", "save_ledger_bundles",
         "schedule_recovery_range",
     }
@@ -42,7 +42,15 @@ class _FencedStore:
             if not self._store.recovery_lease_valid(self._job_id, self._token):
                 self._lease_lost()
                 raise StopRequested("recovery lease was lost before a database write")
-            return method(*args, **kwargs)
+            if name == "save_ledger_bundles" and args and len(args[0]) > 1:
+                for bundle in args[0]:
+                    self._store.run_fenced_write(
+                        "recovery", self._job_id, self._token,
+                        lambda bundle=bundle: method([bundle], **kwargs))
+                return None
+            return self._store.run_fenced_write(
+                "recovery", self._job_id, self._token,
+                lambda: method(*args, **kwargs))
 
         return fenced_write
 
@@ -167,8 +175,10 @@ async def recover_jobs(source: Any, store: Any, retry: RetryPolicy, *, chunk_siz
         else:
             delay = 0
         updated = await asyncio.to_thread(
-            store.finish_recovery_job, job_id, token, status, reason=reason,
-            retry_after_seconds=delay, verification=verification)
+            store.run_fenced_write, "recovery", job_id, token,
+            lambda: store.finish_recovery_job(
+                job_id, token, status, reason=reason,
+                retry_after_seconds=delay, verification=verification))
         if not updated:
             log.warning("recovery job %s lease was superseded before completion", job_id)
         else:

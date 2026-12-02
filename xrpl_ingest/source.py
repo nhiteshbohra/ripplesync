@@ -193,7 +193,7 @@ class WsSource:
         conn.closed = True
         conn.fail_pending(ConnectionLost(reason))
         try:
-            await conn.ws.close()
+            await asyncio.wait_for(conn.ws.close(), timeout=5.0)
         except Exception:  # noqa: BLE001
             pass
         if conn.reader is not None:
@@ -201,6 +201,7 @@ class WsSource:
 
     async def close(self) -> None:
         conn, self._conn = self._conn, None
+        self._lock = None
         await self._drop(conn)
 
     async def failover(self) -> bool:

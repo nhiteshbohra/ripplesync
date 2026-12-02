@@ -4,7 +4,7 @@ import os
 import pytest
 from pymongo.errors import InvalidURI, OperationFailure, ServerSelectionTimeoutError
 
-from conftest import FakeSource
+from conftest import NOW, FakeSource, make_result
 from xrpl_ingest import __version__, cli
 from xrpl_ingest.support import runcontrol as stopflag
 from xrpl_ingest.cli import COMMANDS, _verify, backfill_exit_code, build_parser
@@ -575,6 +575,53 @@ def test_reconcile_requires_explicit_bounded_range(cli_main):
     assert cli_main(["reconcile", "--once"]) == 2
 
 
+def test_rolling_reconcile_deep_verifies_newly_ingested_ledgers(
+        cli_main, monkeypatch, store, capsys):
+    from xrpl_ingest.transform import parse_ledger_result
+
+    index = 32570
+    store.save_ledger_bundle(*parse_ledger_result(index, make_result(index), NOW))
+    source = FakeSource(latest=index, ranges=f"{index}-{index}")
+    monkeypatch.setattr(cli.WsSource, "from_config", lambda _cfg, **kw: source)
+
+    assert cli_main(["reconcile", "--rolling", "--once"]) == cli.EXIT_OK
+
+    progress = store.meta.find_one({"_id": f"ledger_progress:{index}"})
+    rolling = store.meta.find_one({"_id": "rolling_reconciliation"})
+    assert progress["verified"] is True
+    assert rolling["status"] == "verified"
+    assert rolling["checked_ranges"] == [[index, index]]
+    assert "remaining_unverified=0" in capsys.readouterr().out
+
+
+def test_rolling_reconcile_retains_unavailable_ledger_as_unverified(
+        cli_main, monkeypatch, store):
+    from xrpl_ingest.transform import parse_ledger_result
+
+    index = 32570
+    store.save_ledger_bundle(*parse_ledger_result(index, make_result(index), NOW))
+    source = FakeSource(latest=32572, ranges="32571-32572")
+    monkeypatch.setattr(cli.WsSource, "from_config", lambda _cfg, **kw: source)
+
+    assert cli_main(["reconcile", "--rolling", "--once"]) == cli.EXIT_FAILED
+
+    progress = store.meta.find_one({"_id": f"ledger_progress:{index}"})
+    rolling = store.meta.find_one({"_id": "rolling_reconciliation"})
+    assert progress["verified"] is False
+    assert progress["verification_status"] == "failed"
+    assert rolling["status"] == "issues"
+    assert rolling["remaining_unverified"] == 1
+
+
+def test_rolling_reconcile_rejects_fixed_range_arguments(cli_main):
+    assert cli_main(["reconcile", "--rolling", "--start", "32570", "--end", "32571"]) == 2
+
+
 def test_tail_exits_locked_when_another_host_holds_database_lease(cli_main, store):
     assert store.claim_tail_lease("remote-host") is not None
     assert cli_main(["tail"]) == cli.EXIT_LOCKED
+
+
+def test_stop_requested_maps_to_exit_failed():
+    from xrpl_ingest.errors import StopRequested
+    assert cli.error_exit_code(StopRequested("stopped")) == cli.EXIT_FAILED

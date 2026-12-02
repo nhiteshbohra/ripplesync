@@ -1,0 +1,21 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+## [Unreleased]
+
+### Fixed
+- Removed `logging` calls inside `request_stop` and `_graceful_sigint` signal handlers (`xrpl_ingest/support/runcontrol.py`) to eliminate `QueueHandler`/`BufferedWriter` deadlock risks on `SIGTERM`/`SIGINT`.
+- Added a 5s timeout to `WsSource._drop` (`conn.ws.close()`) in `xrpl_ingest/source.py`.
+- Fixed `run_backfill(..., inline=True)` reusing a closed-loop `WsSource` across `discover()` and `run_all()`, and added a 15s grace-period escalation in `_run_pool` before terminating wedged workers (`xrpl_ingest/backfill.py`).
+- Mapped `StopRequested` to exit code `1` (`EXIT_FAILED`), bounded `backfill` heartbeat thread join (`5s`) with `PyMongoError` guard on lease release, and offloaded `_print_ledger_progress` via `asyncio.to_thread` in `xrpl_ingest/cli.py`.
+
+### Removed
+- Removed Windows-only files (`install.cmd`, `install.ps1`, `deploy/windows/`, `tests/start_overnight.ps1`, `tests/windows_resource_snapshot.ps1`) and their two `skipif(os.name != "nt")` tests in `tests/test_environment_fixes.py`.
+
+### Checked / Verified
+- Verified local Ubuntu 26.10 (`x86_64`) environment with Python 3.12.16 (`.venv` via `uv`) and locked dependencies (`requirements-linux-py312-x86_64.lock`).
+- Verified full `pytest` suite (`956 passed, 8 skipped`), including 4 live MongoDB integration tests against local `mongod` 8.0.38.
+- Verified `tests/check_python.sh` (fails without `FORCE=1` due to Ubuntu 26.10 being outside the reviewed OS matrix; passes with `FORCE=1`).
+- Ran `xrpl_ingest doctor` and `xrpl_ingest health` against local MongoDB (`127.0.0.1:27017`), identifying two local blockers: standalone MongoDB (replica set required for transactions) and no local `xrpld` node on `127.0.0.1:6006`.
+- Verified `tests/benchmark_ingest.py` (`442.0 ledgers/s` median, all runs verified), `tests/test_linux_install_safety.sh` (`PASS`), `systemd-analyze verify` on all 7 rendered `deploy/systemd/` units (`exit 0`), and an end-to-end CLI feature matrix against a disposable MongoDB 8.0.38 replica set + `FakeXrpld`.

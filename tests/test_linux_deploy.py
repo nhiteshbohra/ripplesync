@@ -52,21 +52,21 @@ def test_recovery_service_runs_durable_worker_with_restart_bounds():
     assert "User=@USER@" in text and "ProtectSystem=full" in text
 
 
-def test_scheduled_reconciliation_is_bounded_and_persistent():
+def test_scheduled_reconciliation_drains_rolling_verification_queue():
     service = (UNIT_DIR / "xrpl-reconcile.service").read_text(encoding="utf-8")
     timer = (UNIT_DIR / "xrpl-reconcile.timer").read_text(encoding="utf-8")
-    assert "--range-file \"@REPO_DIR@/reconcile_range.txt\" --once" in service
-    assert "OnUnitActiveSec=15min" in timer
+    assert "reconcile --rolling --once" in service
+    assert "OnUnitActiveSec=1min" in timer
     assert "Persistent=true" in timer
 
 
-def test_monitor_timer_checks_systemd_state_and_tail_health():
+def test_monitor_timer_checks_systemd_state_and_delivers_external_alerts():
     service = (UNIT_DIR / "xrpl-monitor.service").read_text(encoding="utf-8")
     timer = (UNIT_DIR / "xrpl-monitor.timer").read_text(encoding="utf-8")
     monitor = (ROOT / "setup" / "monitor_services.sh").read_text(encoding="utf-8")
     assert "OnUnitActiveSec=1min" in timer
-    assert "systemctl is-failed --quiet" in monitor
-    assert "xrpl_ingest health" in monitor
+    assert "-m xrpl_ingest monitor" in monitor
+    assert "ALERT_WEBHOOK_URL" in (ROOT / ".env.example").read_text(encoding="utf-8")
     assert "setup/monitor_services.sh" in service
 
 

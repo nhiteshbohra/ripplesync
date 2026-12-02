@@ -27,14 +27,17 @@ INFO = {"server_state": "full", "network_id": 0, "complete_ledgers": "32570-1000
 
 
 class FakeAdmin:
-    def __init__(self, fail=None, users=(), free_gb=500):
+    def __init__(self, fail=None, users=(), free_gb=500, topology=None):
         self.fail, self.users, self.free_gb = fail, list(users), free_gb
+        self.topology = topology if topology is not None else {"setName": "rs0"}
 
     def command(self, name, *a, **k):
         if self.fail:
             raise self.fail
         if name == "ping":
             return {"ok": 1}
+        if name == "hello":
+            return self.topology
         if name == "connectionStatus":
             return {"authInfo": {"authenticatedUsers": self.users}}
         if name == "dbStats":
@@ -110,6 +113,12 @@ def test_all_ok_exit_0_and_shows_node_summary(dcfg):
                  "result: 0 failure(s), 0 warning(s) -> exit 0"):
         assert text in out, text
     assert "hunter2" not in out
+
+
+def test_standalone_mongo_fails_transaction_topology_check(dcfg):
+    code, out = run_dr(dcfg, store=make_store(dcfg, topology={"ok": 1}))
+    assert code == 2
+    assert "shared-worker ingestion requires replica-set or sharded transactions" in out
 
 
 def test_old_dependency_is_a_warning_exit_1(dcfg):

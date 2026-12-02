@@ -2,7 +2,7 @@
 
 ## Status and supported scope
 
-This is a **candidate deployment procedure**, not a production certification. Native installation and recovery tests are pending; Windows/WSL results do not count as Linux production evidence.
+This is a **candidate deployment procedure**, not a production certification. Unit tests, Linux dependency installation, installer self-checks, and rendered systemd syntax were exercised in Ubuntu 24.04 WSL2; WSL evidence does not count as native Linux production qualification.
 
 Automatic installer matrix:
 
@@ -10,8 +10,7 @@ Automatic installer matrix:
 - Debian 11 or 12 on x86_64. The installer supports the XRPL node package but does not install MongoDB; provide an existing local MongoDB or external MongoDB URI.
 - Other Linux releases, ARM64, RHEL-family systems, and WSL are outside automatic-installer certification.
 
-See [`LINUX_PRODUCTION_AUDIT.md`](./LINUX_PRODUCTION_AUDIT.md) and [`PRODUCTION_READINESS.md`](./PRODUCTION_READINESS.md) before any production use.
-The recovery, scheduled reconciliation, monitoring, database tail-ownership lease, and replacement-environment paths have source-level/unit coverage only. None has passed native Ubuntu qualification.
+See [`LINUX_PRODUCTION_AUDIT.md`](./LINUX_PRODUCTION_AUDIT.md) and [`PRODUCTION_READINESS.md`](./PRODUCTION_READINESS.md) before any production use. Native installation, service lifecycle, MongoDB transaction, and data qualification remain outstanding.
 
 ## Before installation
 
@@ -20,7 +19,8 @@ The recovery, scheduled reconciliation, monitoring, database tail-ownership leas
 3. Keep the existing XRPL node and MongoDB configurations under operator control. This installer does not configure MongoDB authentication or firewall rules; least-privilege and firewall validation remain operator/testbed work.
 4. Ensure an XRPL node WebSocket admin endpoint is loopback-only and that `EXPECTED_NETWORK_ID` is set to the intended network. Installer preflight refuses a non-loopback or ambiguous existing admin WebSocket stanza without changing it. Never mix testnet/altnet endpoints with mainnet.
 5. On Debian, configure `MONGO_URI` or `MONGO_URI_FILE` for a usable existing/external MongoDB before installation.
-6. Use an unprivileged user. The installer invokes sudo for system operations.
+6. Configure MongoDB as a replica set or sharded cluster before enabling tail, recovery, or backfill. These paths require transactions for stale-worker fencing and fail closed on standalone MongoDB. RippleSync does not modify MongoDB topology automatically.
+7. Use an unprivileged user. The installer invokes sudo for system operations.
 
 ## Candidate install procedure
 
@@ -66,7 +66,7 @@ cd /path/to/ripplesync
 .venv/bin/python -m xrpl_ingest health
 ```
 
-The service units call `doctor --mongo --node` in `ExecStartPre` on every start. A preflight failure prevents ingestion from starting. A five-start/one-minute systemd limit and a 30-second restart delay bound repeated failures while allowing longer outages to be retried after the rate window resets.
+Confirm `doctor --mongo --node` reports a replica-set/sharded transaction-capable topology. The service units call doctor in `ExecStartPre` on every start; a preflight failure prevents ingestion from starting. A five-start/one-minute systemd limit and a 30-second restart delay bound repeated failures while allowing longer outages to be retried after the rate window resets.
 
 After a reviewed test run:
 
@@ -76,21 +76,19 @@ sudo systemctl start xrpl-backfill
 sudo systemctl enable --now xrpl-monitor.timer
 ```
 
-For independent reconciliation, configure a fixed inclusive range before enabling its timer:
+The installed reconciliation timer runs rolling deep verification of every newly ingested ledger recorded in the durable verification queue:
 
 ```bash
-cp reconcile_range.txt.example reconcile_range.txt
-# Edit start/end; keep this range within the source node's retained ledgers.
 sudo systemctl enable --now xrpl-reconcile.timer
 sudo systemctl status xrpl-tail xrpl-recover xrpl-backfill xrpl-monitor.timer
 journalctl -u xrpl-tail -f
 ```
 
-`xrpl-backfill` is a one-shot service; it is not enabled at boot by default. `xrpl-recover` continuously claims and verifies persisted recovery jobs. `xrpl-reconcile.timer` runs the explicit bounded range once every 15 minutes. Its last pass is recorded in existing Mongo metadata under `kind=reconciliation_range`, including checked and uncovered intervals; `reconcile` exits nonzero if the requested interval is not fully source-covered or verified. Do not change collection names, chunk sizing, or checkpoint formats during deployment.
+`xrpl-backfill` is a one-shot service; it is not enabled at boot by default. `xrpl-recover` continuously claims and verifies persisted recovery jobs. `xrpl-reconcile.timer` runs rolling reconciliation once per minute and records pass/verification state in existing metadata. For an additional explicit bounded historical check, run `.venv/bin/python -m xrpl_ingest reconcile --start START --end END --once`; the command persists checked and uncovered intervals and does not report success unless the full range was available and verified. Do not change collection names, chunk sizing, or checkpoint formats during deployment.
 
-The one-minute `xrpl-monitor.timer` checks for failed tail/backfill/recovery/reconciliation units and runs the tail `health` check. Alerts are written to the system journal only; no external notification route is configured. Review with `journalctl -u xrpl-monitor.service`.
+The one-minute `xrpl-monitor.timer` checks for failed tail/backfill/recovery/reconciliation units, stale tail health, unresolved recovery work, and verification failures. Configure `ALERT_WEBHOOK_URL` in the local environment file to an operator-approved HTTPS JSON webhook. Delivery state is deduplicated and firing/resolved transitions are sent; webhook credentials belong only in the local URL and must not be copied to source or reports. The loopback test passed, but no external endpoint was supplied, so delivery is not qualified. Review with `journalctl -u xrpl-monitor.service`. Arrange independent supervision for the monitor timer itself.
 
-The live tail also claims a MongoDB-backed singleton lease, renewed while it runs, to prevent ordinary cross-host duplicate owners. Recovery jobs use fencing tokens and check lease ownership before writes. Tail ledger upserts are idempotent and checkpoints are monotonic, but the lease check and each individual write are not one MongoDB transaction. A paused stale process may finish an already-started write after lease takeover; cross-host pause/partition races have not been qualified. Run one tail owner only until native multi-host tests demonstrate the desired failure guarantees.
+Tail, backfill, and recovery writes update their lease document inside the same MongoDB transaction as the guarded database write. This serializes takeover against in-flight writes; standalone MongoDB is rejected and no topology is changed automatically. Tail and backfill have database-wide owner leases; backfill is single-host at a time, though its local process pool remains available. Native transaction conflict/takeover and cross-host behavior have not been qualified; operate conservatively with one owner until those tests pass.
 
 For graceful stop and diagnosis:
 
@@ -102,7 +100,7 @@ journalctl -u xrpl-backfill -n 200 --no-pager
 journalctl -u xrpl-recover -n 200 --no-pager
 ```
 
-The stop command sends SIGTERM. SIGKILL and reboot recovery are not yet qualified natively. `health`, `status`, `recover-gaps`, `reconcile`, and `xrpl-monitor.timer` provide application/local-journal checks; external monitoring and alert delivery are not installed.
+The stop command sends SIGTERM. SIGKILL and reboot recovery are not yet qualified natively. `health`, `status`, `recover-gaps`, `reconcile`, and `xrpl-monitor.timer` provide application/local checks; external webhook delivery has only been tested against a loopback receiver.
 
 ## Network and MongoDB controls
 
@@ -114,6 +112,6 @@ The stop command sends SIGTERM. SIGKILL and reboot recovery are not yet qualifie
 
 ## Upgrade and rollback
 
-On Linux with CPython 3.12 x86_64, the installer uses [`requirements-linux-py312-x86_64.lock`](./requirements-linux-py312-x86_64.lock), which pins versions and wheel hashes. The lock's wheel set was resolved for manylinux 2.17 from this Windows environment; it has not yet been installed on native Ubuntu. Other explicitly accepted Python versions use the range-based `requirements.txt` and are not covered by that Linux lock.
+On Linux with CPython 3.12 x86_64, the installer uses [`requirements-linux-py312-x86_64.lock`](./requirements-linux-py312-x86_64.lock), which pins versions and wheel hashes. The lock installed successfully in Ubuntu 24.04 WSL2; native Ubuntu installation remains unverified. Other explicitly accepted Python versions use the range-based `requirements.txt` and are not covered by that Linux lock.
 
-The installer builds a candidate `.venv` and checks package consistency before replacing the active environment. It refuses to switch while an ingestion/monitor service or scheduled timer is active and preserves the previous environment in `.venv-backup.*`. Stop services and timers before upgrades. If a candidate fails, the active environment is left untouched; after a successful switch, rollback by stopping services/timers, moving `.venv` aside, and moving the selected backup's `.venv` back into place. The candidate/backup flow has stub-based source tests only; interruption and rollback have not been qualified on native Linux. See [`LINUX_ROLLBACK_GUIDE.md`](./LINUX_ROLLBACK_GUIDE.md).
+The installer builds a candidate `.venv` and checks package consistency before replacing the active environment. It refuses to switch while an ingestion/monitor service or scheduled timer is active and preserves the previous environment in `.venv-backup.*`. Stop services and timers before upgrades. If a candidate fails, the active environment is left untouched; after a successful switch, rollback by stopping services/timers, moving `.venv` aside, and moving the selected backup's `.venv` back into place. The installer self-check passed in WSL using stubs; actual native Linux swap, interruption, and rollback remain unverified. See [`LINUX_ROLLBACK_GUIDE.md`](./LINUX_ROLLBACK_GUIDE.md).

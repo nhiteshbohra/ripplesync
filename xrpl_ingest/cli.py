@@ -12,6 +12,7 @@ import io
 import logging
 import os
 import sys
+import threading
 import uuid
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional
@@ -31,7 +32,7 @@ from .support.logsetup import setup_logging
 from .source import WsSource
 from .recovery import recover_jobs
 from .support.runcontrol import StopFlag, any_of, install_stop_signal, stop_requested
-from .store import MongoStore, TAIL_LEASE_SECONDS
+from .store import BACKFILL_LEASE_SECONDS, MongoStore, TAIL_LEASE_SECONDS
 from .tail import tail
 
 log = logging.getLogger(__name__)
@@ -105,6 +106,11 @@ def build_parser() -> argparse.ArgumentParser:
     reconcile = add("reconcile", "continuously compare stored ledgers with the source")
     reconcile.add_argument("--start", type=int, default=None)
     reconcile.add_argument("--end", type=int, default=None)
+    reconcile.add_argument("--rolling", action="store_true",
+                           help="deep-verify newly ingested ledgers from the durable progress queue")
+    reconcile.add_argument("--batch-size", type=lambda value: positive_int(
+        value, "--batch-size"), default=250, metavar="N",
+        help="maximum unverified ledgers per rolling pass (default %(default)s)")
     reconcile.add_argument("--range-file", metavar="PATH",
                            help="read a bounded start/end range from this file")
     reconcile.add_argument("--interval", type=lambda value: positive_int(
@@ -131,6 +137,7 @@ def build_parser() -> argparse.ArgumentParser:
     h.add_argument("--max-age", type=float, default=monitor.DEFAULT_MAX_AGE, metavar="S",
                    help="seconds since the checkpoint was last written (default %(default)s)")
 
+    add("monitor", "check systemd, ingestion, recovery, and verification; send configured alerts")
     add("config", "print the effective configuration (redacted) and where each value came from")
     return p
 
@@ -180,7 +187,44 @@ def _cmd_backfill(run: Run) -> int:
     rng = files.choose_range(a.start, a.end, run.cfg.backfill_range_file,
                            range_file=a.range_file, use_file=not a.no_range_file)
     log.info("backfill range %s", rng.describe())
-    return backfill_exit_code(run_backfill(run.cfg, rng.start, rng.end, stop_check=run.stop))
+    store = run.store()
+    store.require_transaction_support()
+    worker_id = f"{os.getpid()}-{uuid.uuid4().hex}"
+    token = store.claim_backfill_lease(worker_id, lease_seconds=BACKFILL_LEASE_SECONDS)
+    if token is None:
+        log.error("another host owns the shared backfill lease")
+        return EXIT_LOCKED
+    heartbeat_done = threading.Event()
+    lease_lost = threading.Event()
+
+    def heartbeat() -> None:
+        while not heartbeat_done.wait(BACKFILL_LEASE_SECONDS / 3):
+            try:
+                if not store.renew_backfill_lease(
+                        worker_id, token, lease_seconds=BACKFILL_LEASE_SECONDS):
+                    lease_lost.set()
+                    log.error("shared backfill lease was superseded")
+                    return
+            except PyMongoError:
+                lease_lost.set()
+                log.exception("could not renew shared backfill lease")
+                return
+
+    thread = threading.Thread(target=heartbeat, name="backfill-lease", daemon=True)
+    thread.start()
+    try:
+        summary = run_backfill(
+            run.cfg, rng.start, rng.end, store=store, ownership=(worker_id, token),
+            stop_check=lambda: run.stop() or lease_lost.is_set())
+    finally:
+        heartbeat_done.set()
+        thread.join(timeout=5.0)
+        try:
+            if not store.release_backfill_lease(worker_id, token):
+                log.warning("shared backfill lease was already superseded")
+        except PyMongoError as e:
+            log.warning("could not release shared backfill lease cleanly: %s", e)
+    return backfill_exit_code(summary)
 
 
 def _disk_guard(run: Run, store: MongoStore) -> DiskGuard:
@@ -192,6 +236,7 @@ def _disk_guard(run: Run, store: MongoStore) -> DiskGuard:
 
 def _cmd_tail(run: Run) -> int:
     store = run.store()
+    store.require_transaction_support()
     guard = _disk_guard(run, store)
     store.ensure_indexes()
     worker_id = f"{os.getpid()}-{uuid.uuid4().hex}"
@@ -218,6 +263,7 @@ def _cmd_retry_failed(run: Run) -> int:
 
 def _cmd_recover_gaps(run: Run) -> int:
     store = run.store()
+    store.require_transaction_support()
     guard = _disk_guard(run, store)
     store.ensure_indexes()
     source = WsSource.from_config(run.cfg, stop_check=run.stop)
@@ -236,7 +282,11 @@ def _cmd_recover_gaps(run: Run) -> int:
 
 
 def _cmd_reconcile(run: Run) -> int:
-    if run.args.range_file:
+    if run.args.rolling:
+        if (run.args.range_file or run.args.start is not None or run.args.end is not None):
+            raise ValueError("--rolling cannot be combined with a fixed reconciliation range")
+        start = end = None
+    elif run.args.range_file:
         if run.args.start is not None or run.args.end is not None:
             raise ValueError("--range-file cannot be combined with --start/--end")
         rng = files.load_range(run.args.range_file, required=True)
@@ -246,8 +296,8 @@ def _cmd_reconcile(run: Run) -> int:
     elif run.args.start is not None and run.args.end is not None:
         start, end = run.args.start, run.args.end
     else:
-        raise ValueError("reconcile requires both --start and --end, or --range-file")
-    if start < FIRST_LEDGER or end < start:
+        raise ValueError("reconcile requires a fixed range or --rolling")
+    if not run.args.rolling and (start < FIRST_LEDGER or end < start):
         raise ValueError(f"reconcile range must satisfy {FIRST_LEDGER} <= start <= end")
     store = run.store()
     guard = _disk_guard(run, store)
@@ -257,10 +307,57 @@ def _cmd_reconcile(run: Run) -> int:
 
     async def reconcile() -> None:
         nonlocal last_remaining, coverage_complete
+        from .repair import repair_range
+
         try:
+            if run.args.rolling:
+                while not run.stop():
+                    ranges, _ = await discover_node(source)
+                    pending = await asyncio.to_thread(
+                        store.pending_ledger_verifications, run.args.batch_size)
+                    checked_ledgers = []
+                    verified_ledgers = []
+                    for index in pending:
+                        if run.stop():
+                            break
+                        summary = await repair_range(
+                            source, store, index, index, ranges,
+                            retry=retry_policy(run.cfg), concurrency=run.cfg.concurrency,
+                            stop_check=run.stop, emit=print, repair=False, deep=True)
+                        checked_ledgers.append(index)
+                        if (summary.ok and summary.node_checked and not summary.unchecked
+                                and not summary.stopped):
+                            verified_ledgers.append(index)
+                        else:
+                            reason = (
+                                f"deep verification unresolved: remaining={summary.remaining}, "
+                                f"unchecked={summary.unchecked}, stopped={summary.stopped}")
+                            await asyncio.to_thread(
+                                store.record_ledger_verification_failure, index, reason)
+                    last_remaining = await asyncio.to_thread(store.count_unverified_ledgers)
+                    stopped = run.stop()
+                    record = await asyncio.to_thread(
+                        store.record_rolling_reconciliation_pass,
+                        checked_ledgers=checked_ledgers,
+                        verified_ledgers=verified_ledgers,
+                        remaining_unverified=last_remaining, source_ranges=ranges,
+                        node_checked=True, stopped=stopped)
+                    coverage_complete = record["status"] == "verified"
+                    print(
+                        f"rolling reconciliation: {record['status']}; "
+                        f"checked={record['checked_ranges']}; "
+                        f"verified={len(verified_ledgers)}; "
+                        f"remaining_unverified={last_remaining}")
+                    if run.args.once or stopped:
+                        break
+                    for _ in range(run.args.interval):
+                        if run.stop():
+                            break
+                        await asyncio.sleep(1)
+                return
+
             while not run.stop():
                 ranges, _ = await discover_node(source)
-                from .repair import repair_range
                 summary = await repair_range(
                     source, store, start, end, ranges,
                     retry=retry_policy(run.cfg), concurrency=run.cfg.concurrency,
@@ -317,6 +414,10 @@ def _cmd_health(run: Run) -> int:
                                          max_age=run.args.max_age))
 
 
+def _cmd_monitor(run: Run) -> int:
+    return monitor.run_monitor(run.cfg)
+
+
 def _cmd_config(run: Run) -> int:
     return doctor.run_config(run.cfg, run.env, os.environ, run.base_dir,
                              config_error=run.config_error)
@@ -334,6 +435,7 @@ COMMANDS: Dict[str, Command] = {
     "status": Command(_cmd_status),
     "doctor": Command(_cmd_doctor, needs_config=False, quiet_start=True),
     "health": Command(_cmd_health, quiet_start=True),
+    "monitor": Command(_cmd_monitor, quiet_start=True),
     "config": Command(_cmd_config, needs_config=False, quiet_start=True),
 }
 
@@ -479,9 +581,9 @@ def _log_start(run: Run, command: Command) -> None:
 
 
 def error_exit_code(e: BaseException) -> int:
-    """1 for low disk, 2 when fixing config/arguments is needed, 5 for a held lock,
+    """1 for low disk / stop requested, 2 when fixing config/arguments is needed, 5 for a held lock,
     4 when the node or MongoDB failed."""
-    if isinstance(e, LowDiskSpace):
+    if isinstance(e, (LowDiskSpace, StopRequested)):
         return EXIT_FAILED
     if isinstance(e, LockHeld):
         return EXIT_LOCKED
@@ -756,7 +858,7 @@ async def _verify_with_node(cfg: Config, store: MongoStore, start: int, end: int
     if repair:
         line += (f"; repaired {s.repaired}, failed {s.failed}, node lacks {s.node_lacks}")
     print(line + f"; remaining {s.remaining}")
-    _print_ledger_progress(store, start, end)
+    await asyncio.to_thread(_print_ledger_progress, store, start, end)
     if s.stopped:
         print("stopped early: the rest of the range was not verified")
     elif s.remaining:

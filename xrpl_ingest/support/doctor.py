@@ -141,6 +141,8 @@ def config_rows(cfg: Optional[Config], env: EnvFile, environ: Any, base_dir: str
                 value = redact_mongo_uri(value)
             elif name == "SERVERS":
                 value = redact_url(value)
+            elif name == "ALERT_WEBHOOK_URL":
+                value = "(configured; redacted)" if value else "(not configured)"
         if control_chars(value):
             value = repr(value)
         rows.append((name, value, src))
@@ -411,6 +413,14 @@ def check_mongo(r: Report, cfg: Config, store_factory: Callable[[Config], Any] =
             r.add("mongo", "ok", f"{redact_mongo_uri(cfg.mongo_uri)}: MongoDB {version}")
         else:
             r.add("mongo", "warn", f"MongoDB {version}: supported are 7.0 and 8.0")
+        topology = store.client.admin.command("hello")
+        if topology.get("setName") or topology.get("msg") == "isdbgrid":
+            r.add("mongo transactions", "ok",
+                  "replica-set/sharded topology supports fenced worker transactions")
+        else:
+            r.add("mongo transactions", "fail",
+                  "shared-worker ingestion requires replica-set or sharded transactions; "
+                  "topology was not modified automatically", 2)
         users = (store.client.admin.command("connectionStatus").get("authInfo", {})
                  .get("authenticatedUsers", []))
         if users:

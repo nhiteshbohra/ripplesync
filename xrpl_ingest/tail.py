@@ -41,7 +41,9 @@ class _FencedTailStore:
             if not self._store.tail_lease_valid(self._worker_id, self._token):
                 self._lease_lost()
                 raise StopRequested("live-tail lease was lost before a database write")
-            return method(*args, **kwargs)
+            return self._store.run_fenced_write(
+                "tail", self._worker_id, self._token,
+                lambda: method(*args, **kwargs))
 
         return fenced_write
 

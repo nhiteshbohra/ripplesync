@@ -76,9 +76,14 @@ def cfg():
 
 
 @pytest.fixture
-def store(cfg):
+def store(cfg, monkeypatch):
     s = MongoStore(mongomock.MongoClient(), cfg)
     s.ensure_indexes()
+    monkeypatch.setattr(s, "require_transaction_support", lambda: None)
+    monkeypatch.setattr(
+        s, "run_fenced_write",
+        lambda _scope, _owner, _token, operation: operation(),
+    )
     return s
 
 

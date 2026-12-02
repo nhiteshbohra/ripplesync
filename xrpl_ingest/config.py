@@ -7,6 +7,7 @@ import re
 import sys
 from dataclasses import dataclass, field, fields
 from typing import Mapping, Optional, Tuple
+from urllib.parse import urlsplit
 
 from .support import logsetup
 from .errors import ConfigError
@@ -83,6 +84,7 @@ class Config:
     mongo_socket_timeout_ms: int = 120_000  # 0 = no timeout
     min_free_gb: float = 0.0  # 0 = disk guard off
     mongo_uri_file: str = ""  # where mongo_uri was read from (display only)
+    alert_webhook_url: str = field(default="", repr=False)
 
     def __repr__(self) -> str:  # mongo_uri hidden, server credentials redacted
         shown = []
@@ -143,6 +145,20 @@ class Config:
         elif not mongo_uri.startswith(("mongodb://", "mongodb+srv://")):
             errors.append("MONGO_URI must start with mongodb:// or mongodb+srv://")
 
+        alert_webhook_url = text("ALERT_WEBHOOK_URL", "")
+        if alert_webhook_url:
+            try:
+                parsed_webhook = urlsplit(alert_webhook_url)
+                local_http = (parsed_webhook.scheme == "http"
+                              and parsed_webhook.hostname in {"localhost", "127.0.0.1", "::1"})
+                valid_webhook = bool(parsed_webhook.netloc) and (
+                    parsed_webhook.scheme == "https" or local_http)
+            except ValueError:
+                valid_webhook = False
+            if not valid_webhook:
+                errors.append("ALERT_WEBHOOK_URL must use HTTPS "
+                              "(HTTP is allowed only for a loopback test receiver)")
+
         servers = DEFAULT_SERVERS
         raw_servers = (env.get("SERVERS") or "").strip().strip("\"'")
         if raw_servers:
@@ -192,6 +208,7 @@ class Config:
                                         int, 0),
             min_free_gb=num("MIN_FREE_GB", Config.min_free_gb, float, 0),
             mongo_uri_file=uri_file,
+            alert_webhook_url=alert_webhook_url,
         )
         if platform == "win32" and cfg.num_processes > WINDOWS_MAX_PROCESSES:
             errors.append(f"NUM_PROCESSES={cfg.num_processes} must be <= {WINDOWS_MAX_PROCESSES} "
@@ -251,6 +268,7 @@ ENV_VARS: Tuple[Tuple[str, str], ...] = (
     ("LOG_BACKUPS", "log_backups"), ("BACKFILL_RANGE_FILE", "backfill_range_file"),
     ("MONGO_SERVER_SELECTION_TIMEOUT_MS", "mongo_server_selection_timeout_ms"),
     ("MONGO_SOCKET_TIMEOUT_MS", "mongo_socket_timeout_ms"), ("MIN_FREE_GB", "min_free_gb"),
+    ("ALERT_WEBHOOK_URL", "alert_webhook_url"),
 )
 # Read by paths.py (before a Config exists) to find the .env and the base dir.
 PATH_ENV_VARS = ("XRPL_INGEST_HOME", "ENV_FILE")
@@ -266,6 +284,8 @@ def display_value(cfg: "Config", field_name: str) -> str:
     v = getattr(cfg, field_name)
     if field_name == "mongo_uri":
         return redact_mongo_uri(v)
+    if field_name == "alert_webhook_url":
+        return "(configured; redacted)" if v else "(not configured)"
     if field_name == "servers":
         return ",".join(redact_url(s) for s in v)
     if field_name == "max_message_bytes":

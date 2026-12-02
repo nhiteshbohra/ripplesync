@@ -229,34 +229,6 @@ def test_doctor_probe_never_acquires_or_writes_ingestion_lock(tmp_path, monkeypa
             runcontrol.InstanceLock(path).acquire()
 
 
-@pytest.mark.skipif(os.name != "nt", reason="Windows installer discovery")
-@pytest.mark.parametrize("candidate", ["venv", "python", "py", "absent"])
-def test_windows_python_discovery_without_running_installer(tmp_path, candidate):
-    script = tmp_path / "probe.ps1"
-    script.write_text(r'''param($Source, $Candidate)
-$ErrorActionPreference='Stop'
-$script:Wanted=$Candidate
-$tokens=$null; $errors=$null
-$ast=[System.Management.Automation.Language.Parser]::ParseFile($Source,[ref]$tokens,[ref]$errors)
-if ($errors) { throw ($errors | Out-String) }
-$fn=$ast.Find({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Find-Python'},$true)
-. ([scriptblock]::Create($fn.Extent.Text))
-$venvPy='fixture-venv.exe'
-function Test-Path { param($LiteralPath) return $script:Wanted -eq 'venv' -and $LiteralPath -eq $venvPy }
-function Get-Command { param($Name) if ($script:Wanted -eq $Name) { return $Name }; return $null }
-function Get-NativeOutput { param($Exe, $Arguments) if ($Arguments -contains '') { throw 'empty Python argument' }; return '3.12' }
-$found=Find-Python
-if ($Candidate -eq 'absent') { if ($null -ne $found) { throw 'found missing Python' } }
-else {
-  $expected=if ($Candidate -eq 'venv') { $venvPy } else { $Candidate }
-  if ($found[0] -ne $expected -or $found[2] -ne '3.12') { throw 'incorrect Python discovery' }
-}
-''', encoding="utf-8-sig")
-    result = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(script),
-                             str(ROOT / "install.ps1"), candidate], capture_output=True, text=True, timeout=15)
-    assert result.returncode == 0, result.stdout + result.stderr
-
-
 @pytest.mark.parametrize("value", [r"\\server\share #folder", " C:\\share\\folder\\", r'''it's "quoted" C:\share #folder'''])
 def test_quoted_windows_paths_survive_config_update(tmp_path, value):
     from xrpl_ingest.support.files import load_env
@@ -297,45 +269,6 @@ def test_health_invalid_limits_fail_before_opening_database(cfg, max_lag, max_ag
         pytest.fail("health opened the database before validating limits")
     with pytest.raises(ConfigError, match="finite --max-age"):
         asyncio.run(monitor.run_health(cfg, max_lag=max_lag, max_age=max_age, store_factory=never))
-
-
-@pytest.mark.skipif(os.name != "nt", reason="Windows installer configuration")
-@pytest.mark.parametrize("process_source", [False, True])
-def test_windows_installer_preserves_uri_file_mode_in_apostrophe_directory(tmp_path, process_source):
-    from xrpl_ingest.support.files import load_env
-    from xrpl_ingest.config import Config
-    repo = tmp_path / "operator's project"
-    (repo / "setup").mkdir(parents=True)
-    for name in ("envfile.py", "edit_cfg.py"):
-        shutil.copyfile(ROOT / "setup" / name, repo / "setup" / name)
-    (repo / ".env.example").write_text("MONGO_URI=mongodb://default\nDB_NAME=fixture\n", encoding="utf-8")
-    (repo / "mongo-uri.txt").write_text("mongodb://fixture", encoding="utf-8")
-    if not process_source:
-        (repo / ".env").write_text("MONGO_URI_FILE=mongo-uri.txt\nDB_NAME=xrpl_test\n", encoding="utf-16")
-    source = (ROOT / "install.ps1").read_text(encoding="utf-8")
-    block = source[source.index("$envPath = Join-Path"):source.index("# ---------------------------------------------------------------------------------- 6. checks")]
-    script = tmp_path / "env-step.ps1"
-    script.write_text('''param($repo, $venvPy)
-$ErrorActionPreference='Stop'
-function Invoke-Native { param($Exe, $Arguments) & $Exe @Arguments | Out-Host; return $LASTEXITCODE }
-function Get-NativeOutput { param($Exe, $Arguments) $output=& $Exe @Arguments; if ($LASTEXITCODE -ne 0) { throw 'native read failed' }; return ($output | Out-String).Trim() }
-function Say { param($Text) }
-function Fail { param($Text) throw $Text }
-$localMongo='mongodb://default'; $Mode='connect'; $NodeUrl='ws://fixture:6007'; $cores=4
-''' + block, encoding="utf-8-sig")
-    environ = {k: v for k, v in os.environ.items() if k not in {"MONGO_URI", "MONGO_URI_FILE", "ENV_FILE", "XRPL_INGEST_HOME"}}
-    if process_source:
-        environ["MONGO_URI_FILE"] = "mongo-uri.txt"
-    result = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File",
-                             str(script), str(repo), sys.executable], env=environ, cwd=ROOT,
-                            capture_output=True, text=True, timeout=20)
-    assert result.returncode == 0, result.stdout + result.stderr
-    values = load_env({}, cwd=str(repo)).values
-    if process_source:
-        values["MONGO_URI_FILE"] = "mongo-uri.txt"
-    config = Config.from_env(values, base_dir=str(repo))
-    assert config.mongo_uri == "mongodb://fixture" and config.servers == ("ws://fixture:6007",)
-    assert values["DB_NAME"] == ("fixture" if process_source else "xrpl_data_collection")
 
 
 @pytest.mark.parametrize("credentials", ["file", "direct", "process_file"])

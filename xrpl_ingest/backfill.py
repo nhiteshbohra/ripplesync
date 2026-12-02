@@ -5,7 +5,9 @@ import asyncio
 import logging
 import multiprocessing
 import re
+import threading
 import time
+import uuid
 from concurrent.futures import FIRST_COMPLETED, Future, ProcessPoolExecutor, ThreadPoolExecutor, wait
 from concurrent.futures.process import BrokenProcessPool
 from dataclasses import dataclass, field
@@ -24,7 +26,7 @@ from .support.logsetup import (ChunkProgress, setup_logging, setup_worker_loggin
                        start_queue_listener, stop_queue_listener)
 from .source import WsSource
 from .support.runcontrol import StopFlag, any_of, ignore_sigint, install_stop_signal, stop_signalled
-from .store import MongoStore
+from .store import BACKFILL_LEASE_SECONDS, MongoStore
 
 log = logging.getLogger(__name__)
 
@@ -33,6 +35,36 @@ POLL_SECONDS = 1.0  # the parent re-checks stop file / signals / disk this often
 WRITE_BATCH_LEDGERS = 16
 WRITE_BATCH_DOCUMENTS = 2000
 WRITE_WORKERS = 16  # capped by CONCURRENCY; preserve the existing default write parallelism
+
+
+class _FencedBackfillStore:
+    _WRITE_METHODS = {
+        "clear_failure", "mark_chunk_done", "record_failure", "record_ledger_attempt",
+        "save_ledger_bundle", "save_ledger_bundles", "schedule_recovery_range",
+    }
+
+    def __init__(self, store: Any, worker_id: str, fencing_token: int):
+        self._store = store
+        self._worker_id = worker_id
+        self._fencing_token = fencing_token
+
+    def __getattr__(self, name: str) -> Any:
+        method = getattr(self._store, name)
+        if name not in self._WRITE_METHODS:
+            return method
+
+        def fenced_write(*args: Any, **kwargs: Any) -> Any:
+            if name == "save_ledger_bundles" and args and len(args[0]) > 1:
+                for bundle in args[0]:
+                    self._store.run_fenced_write(
+                        "backfill", self._worker_id, self._fencing_token,
+                        lambda bundle=bundle: method([bundle], **kwargs))
+                return None
+            return self._store.run_fenced_write(
+                "backfill", self._worker_id, self._fencing_token,
+                lambda: method(*args, **kwargs))
+
+        return fenced_write
 
 
 @dataclass
@@ -172,14 +204,17 @@ def _init_worker(stop_event: Any, log_queue: Any, log_level: str) -> None:
     _worker_ready = True
 
 
-def _run_chunk_in_process(args: Tuple[Config, Range]) -> ChunkResult:
+def _run_chunk_in_process(args: Tuple[Any, ...]) -> ChunkResult:
     global _store_cache
-    cfg, chunk = args
+    cfg, chunk = args[:2]
+    ownership = args[2] if len(args) > 2 else None
     if _store_cache is None:  # first chunk in this process
         if not _worker_ready:  # called without the pool initializer (tests)
             setup_logging(cfg.log_level)  # spawn children inherit no logging config
             install_stop_signal()  # systemd may SIGTERM the whole group: stop the chunk cleanly
         _store_cache = MongoStore.from_config(cfg)
+    worker_store = (_FencedBackfillStore(_store_cache, *ownership)
+                    if ownership is not None else _store_cache)
 
     stop = StopFlag(cfg.process_status_file, COMMAND, event=_worker_stop_event)
 
@@ -187,7 +222,7 @@ def _run_chunk_in_process(args: Tuple[Config, Range]) -> ChunkResult:
         source = WsSource.from_config(cfg, stop_check=stop)
         try:
             return await process_chunk(
-                source, _store_cache, chunk, concurrency=cfg.concurrency, retry=retry_policy(cfg),
+                source, worker_store, chunk, concurrency=cfg.concurrency, retry=retry_policy(cfg),
                 stop_check=stop)
         finally:
             await source.close()
@@ -207,7 +242,8 @@ async def discover_node(source: Any) -> Tuple[List[Range], int]:
 
 def run_backfill(cfg: Config, start: int, end: Optional[int] = None, *,
                  source: Any = None, store: Any = None, inline: bool = False,
-                 stop_check: Optional[Callable[[], bool]] = None) -> dict:
+                 stop_check: Optional[Callable[[], bool]] = None,
+                 ownership: Optional[Tuple[str, int]] = None) -> dict:
     """Backfill [start, end]. `inline=True` runs chunks in this process using the given
     source/store (tests only; an injected source must not be bound to one event loop);
     otherwise a spawn-based process pool is used. `stop_check` defaults to the stop file
@@ -221,6 +257,8 @@ def run_backfill(cfg: Config, start: int, end: Optional[int] = None, *,
     stop = any_of(file_stop, disk)
     own_source = source is None
     source = source or WsSource.from_config(cfg, stop_check=file_stop)
+    worker_store = (_FencedBackfillStore(store, *ownership)
+                    if ownership is not None else store)
     t0 = time.time()
     try:
         disk.check_now()  # LowDiskSpace (exit 1) before anything starts
@@ -244,7 +282,7 @@ def run_backfill(cfg: Config, start: int, end: Optional[int] = None, *,
         chunks, unavailable = plan_chunks(start, end, node_ranges, cfg.chunk_size, done)
         for a, b in unavailable:
             log.warning("node does not have ledgers %d-%d (skipped; check complete_ledgers)", a, b)
-            store.schedule_recovery_range(
+            worker_store.schedule_recovery_range(
                 a, b, "source complete_ledgers does not include this range",
                 blocked=True, retry_after_seconds=300)
         log.info("backfill %d-%d: %d chunks to run (%d already done)", start, end, len(chunks), len(done))
@@ -254,16 +292,21 @@ def run_backfill(cfg: Config, start: int, end: Optional[int] = None, *,
         lost = 0  # chunks whose worker process died; never ran to completion
         if inline:
             async def run_all():
-                for c in chunks:
-                    r = await process_chunk(source, store, c, concurrency=cfg.concurrency,
-                                            retry=retry_policy(cfg), stop_check=stop)
-                    results.append(r)
-                    _log_chunk(r, t0, progress)
-                    if not r.completed:
-                        break
+                try:
+                    for c in chunks:
+                        r = await process_chunk(source, worker_store, c, concurrency=cfg.concurrency,
+                                                retry=retry_policy(cfg), stop_check=stop)
+                        results.append(r)
+                        _log_chunk(r, t0, progress)
+                        if not r.completed:
+                            break
+                finally:
+                    if own_source:
+                        await source.close()
             asyncio.run(run_all())
         else:
-            lost = _run_pool(cfg, chunks, results, t0, stop_check=stop, progress=progress)
+            lost = _run_pool(cfg, chunks, results, t0, stop_check=stop, progress=progress,
+                             ownership=ownership)
 
         summary = {
             "chunks_run": len(results),
@@ -278,14 +321,14 @@ def run_backfill(cfg: Config, start: int, end: Optional[int] = None, *,
         for index, reason in store.list_failed_with_reasons():
             if start <= index <= end:
                 available = any(a <= index <= b for a, b in node_ranges)
-                store.schedule_recovery_range(
+                worker_store.schedule_recovery_range(
                     index, index, reason or "ledger ingestion failed",
                     blocked=not available, retry_after_seconds=60)
         completed_chunks = {result.chunk for result in results if result.completed}
         if lost or len(completed_chunks) != len(chunks):
             for a, b in chunks:
                 if (a, b) not in completed_chunks:
-                    store.schedule_recovery_range(
+                    worker_store.schedule_recovery_range(
                         a, b, "backfill worker did not complete this range",
                         retry_after_seconds=60)
         log.info("backfill summary: %s", summary)
@@ -297,7 +340,8 @@ def run_backfill(cfg: Config, start: int, end: Optional[int] = None, *,
 
 def _run_pool(cfg: Config, chunks: List[Range], results: List[ChunkResult], t0: float, *,
               stop_check: Callable[[], bool] = stop_signalled,
-              progress: Optional[ChunkProgress] = None) -> int:
+              progress: Optional[ChunkProgress] = None,
+              ownership: Optional[Tuple[str, int]] = None) -> int:
     """Run chunks in a spawn process pool, appending to `results`. Returns chunks lost.
 
     At most one chunk per process is in flight. The parent checks `stop_check` (stop file,
@@ -320,7 +364,9 @@ def _run_pool(cfg: Config, chunks: List[Range], results: List[ChunkResult], t0: 
     clean = False  # True: every worker is healthy, so a normal (waiting) shutdown is safe
     try:
         def submit(n: int) -> Set[Future]:
-            return {pool.submit(_run_chunk_in_process, (cfg, c)) for c in islice(todo, n)}
+            return {pool.submit(_run_chunk_in_process,
+                                (cfg, c) if ownership is None else (cfg, c, ownership))
+                    for c in islice(todo, n)}
 
         def check_stop() -> bool:
             nonlocal stopping
@@ -332,8 +378,15 @@ def _run_pool(cfg: Config, chunks: List[Range], results: List[ChunkResult], t0: 
             return stopping
 
         pending = set() if check_stop() else submit(cfg.num_processes)
+        stop_deadline: Optional[float] = None
         try:
             while pending:
+                if stopping:
+                    if stop_deadline is None:
+                        stop_deadline = time.monotonic() + 15.0
+                    elif time.monotonic() >= stop_deadline:
+                        log.warning("backfill workers did not finish within 15s of stop request; terminating pool")
+                        break
                 done, pending = wait(pending, timeout=POLL_SECONDS,
                                      return_when=FIRST_COMPLETED)
                 broken: Optional[BrokenProcessPool] = None
@@ -358,7 +411,7 @@ def _run_pool(cfg: Config, chunks: List[Range], results: List[ChunkResult], t0: 
                         raise BrokenProcessPool(f"worker process {dead[0]} exited with code {dead[1]}")
                 if not check_stop() and done:
                     pending |= submit(len(done))
-            clean = True
+            clean = not (stopping and pending)
         except BrokenProcessPool as e:
             lost = len(chunks) - len(results)
             log.error("a backfill worker process died (%s); stopping with %d chunks unfinished "

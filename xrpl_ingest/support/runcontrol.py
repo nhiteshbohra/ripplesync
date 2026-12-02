@@ -53,8 +53,8 @@ _interrupts = 0  # SIGINTs seen by the graceful handler
 def request_stop(signum: int, frame: Any) -> None:
     """SIGTERM / SIGBREAK handler: finish in-flight work, start nothing new."""
     global _signalled
+    # Do not call logging here: signal handlers can interrupt QueueHandler/BufferedWriter locks and deadlock.
     _signalled = True
-    log.warning("signal %s received; stopping after in-flight work", signum)
 
 
 def _graceful_sigint(signum: int, frame: Any) -> None:
@@ -64,7 +64,6 @@ def _graceful_sigint(signum: int, frame: Any) -> None:
     if _interrupts > 1:
         raise KeyboardInterrupt
     _signalled = True
-    log.warning("Ctrl+C: stopping after in-flight work; press Ctrl+C again to abort now")
 
 
 def stop_signalled() -> bool:

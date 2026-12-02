@@ -2,7 +2,8 @@ import logging
 
 import pytest
 
-from xrpl_ingest.config import DEFAULT_SERVERS, LOG_FORMAT, Config, redact_url, setup_logging
+from xrpl_ingest.config import (DEFAULT_SERVERS, LOG_FORMAT, Config, display_value,
+                                redact_url, setup_logging)
 from xrpl_ingest.errors import ConfigError
 
 BASE = {"MONGO_URI": "mongodb://localhost:27017"}
@@ -100,6 +101,19 @@ def test_repr_redacts_server_credentials():
     assert "pw123" not in repr(c) and "user" not in repr(c)
     assert "'ws://a:6006', 'wss://b'" in repr(c) and repr(c).startswith("Config(db_name=")
     assert c.servers[0] == "ws://user:pw123@a:6006"  # the real value is untouched
+
+
+def test_alert_webhook_is_https_and_never_displayed():
+    c = Config.from_env({
+        **BASE, "ALERT_WEBHOOK_URL": "https://hooks.example/secret-token?key=private",
+    })
+    assert "secret-token" not in repr(c) and "private" not in repr(c)
+    assert display_value(c, "alert_webhook_url") == "(configured; redacted)"
+
+
+def test_external_alert_webhook_rejects_plain_http():
+    with pytest.raises(ConfigError, match="ALERT_WEBHOOK_URL must use HTTPS"):
+        Config.from_env({**BASE, "ALERT_WEBHOOK_URL": "http://alerts.example/hook"})
 
 
 @pytest.mark.parametrize("text,shown", [

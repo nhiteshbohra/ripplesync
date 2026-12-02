@@ -6,7 +6,7 @@ Description=Schedule bounded XRPL reconciliation
 
 [Timer]
 OnBootSec=5min
-OnUnitActiveSec=15min
+OnUnitActiveSec=1min
 AccuracySec=1min
 Persistent=true
 Unit=xrpl-reconcile.service

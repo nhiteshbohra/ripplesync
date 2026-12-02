@@ -1,0 +1,49 @@
+# Task Log
+
+## 2026-12-02 — Full Local System Check & Test Verification
+- **Objective:** Run and check `xrpl_ingest` completely on the local Ubuntu 26.10 system.
+- **Actions & Results:**
+  - Created `.venv` with CPython 3.12.16 via `uv` and installed 13 locked packages from `requirements-linux-py312-x86_64.lock`.
+  - Ran `XRPL_INGEST_NO_INTEGRATION=1 .venv/bin/python -m pytest -q`: `952 passed, 12 skipped in 10.79s`.
+  - Ran `.venv/bin/python -m pytest -m integration -v`: `4 passed in 1.71s` against local `mongod` 8.0.38 (throwaway DB).
+  - Ran `.venv/bin/python -m pytest -rs -q`: `956 passed, 8 skipped in 12.22s` (8 Windows-only tests skipped).
+  - Ran `bash tests/check_python.sh`: exited 1 on OS check (`ubuntu 26.10` outside reviewed matrix); with `FORCE=1`, exited 0 (`PASS`).
+  - Ran `xrpl_ingest doctor` and `xrpl_ingest health` (with `ENV_FILE=.env.example` and local `127.0.0.1` overrides): MongoDB 8.0.38 reachable, `mongo transactions` failed (standalone topology), `node` failed (`ws://127.0.0.1:6006` connection refused).
+- **Files Created:**
+  - `docs/00_OVERVIEW/PROJECT_BRIEF.md`
+  - `docs/05_CHANGES/CHANGELOG.md`
+  - `docs/06_AUDIT_TRAIL/TASK_LOG.md`
+
+## 2026-12-02 — Comprehensive Feature & QA Matrix Verification
+- **Objective:** Test every feature, standalone QA script, systemd unit, and failure/recovery path on the local system.
+- **Actions & Results:**
+  - `bash tests/test_linux_install_safety.sh`: exited 0 (`PASS`).
+  - `.venv/bin/python tests/benchmark_ingest.py --ledgers 300 --transactions 20`: exited 0 (`pipeline median: 442.0 ledgers/s`, all 3 runs verified).
+  - `systemd-analyze verify` on all 7 rendered `deploy/systemd/*.service` and `*.timer` units (systemd 261): exited 0 with zero warnings.
+  - E2E CLI matrix against disposable MongoDB 8.0.38 replica set (`rs0` on `127.0.0.1:27018`, cleaned up on exit) + `FakeXrpld`:
+    - `config`, `backfill`, `fetch`, `verify`, `verify --repair`, `tail` (graceful stop), `health`, `recover-gaps --once`: all exited `0`.
+    - `doctor`: exited `1` (warning only; `mongo transactions: OK`, `node state: full`).
+    - `tx`, `retry-failed`, `verify --deep`, `reconcile` (`deep=True`): hit `FakeXrpld` mock limitations (`lgrNotFound` / `unchecked`); these code paths are covered by the passing unit tests (`test_repair.py`, `test_recovery.py`, `test_cli_data.py`).
+    - `monitor`: exited `2` (`ALERT_WEBHOOK_URL is not configured`, expected when unset).
+
+## 2026-12-02 — Re-verified E2E Matrix (Gap Repair, Retry-Failed, Status, Monitor Webhook)
+- `status`: exited 0 (`chunks 4/4 (100.0%), failed ledgers 0`).
+- `verify` (gap detection): exited 1 after deleting `block_number=32585`; `verify --repair` exited 0 (`found=1, attempted=1, repaired=1, remaining=0`).
+- `retry-failed`: exited 0 after inserting `block_number=32611` into `failed_transactions` (`failed=0` in final DB state).
+- `monitor`: exited 0 with loopback HTTP webhook (`webhook_hits=8`).
+- Final DB state: `ledgers=50, txs=100, failed=0`.
+
+## 2026-12-02 — Live Systemd, Freeze/Deadlock Fixes, Windows Cleanup, & Docs Organization
+- **Live Systemd (`xrpl-tail.service`):** Started cleanly after `live_tail_owner` lease expiry, ingested live ledgers (`108708311–108708350`), passed `health`, and stopped cleanly (`inactive`).
+- **Live Mainnet Verification (`xrpld` 3.4.1-2 + MongoDB `rs0`):**
+  - `doctor`: `0 failure(s), 0 warning(s) -> exit 0`.
+  - `tx --hash 0073B3FD6BF21F09CBE9083667F053F99E183096F837DB87F385D55202A3FAD1`: `same` (`exit 0`).
+  - `verify --deep` / `reconcile --once`: detected and repaired `108708293` (`repaired=1, remaining=0`), then passed deep & rolling reconciliation (`exit 0`).
+- **Freeze/Deadlock Fixes:**
+  - Removed `logging` from signal handlers in `xrpl_ingest/support/runcontrol.py` (`QueueHandler` deadlock fix).
+  - Added 5s timeout to `WsSource._drop` and reset `self._lock = None` in `WsSource.close()` (`xrpl_ingest/source.py`).
+  - Added 15s grace-period escalation in `backfill._run_pool` and proper `inline` cleanup (`xrpl_ingest/backfill.py`).
+  - Mapped `StopRequested` to exit `1`, bounded `backfill` heartbeat `thread.join(timeout=5.0)` with `PyMongoError` guard, and offloaded `_print_ledger_progress` in `xrpl_ingest/cli.py`.
+- **Windows Cleanup:** Removed `install.cmd`, `install.ps1`, `deploy/windows/`, `tests/start_overnight.ps1`, `tests/windows_resource_snapshot.ps1`, and 2 dead Windows-only tests in `tests/test_environment_fixes.py`.
+- **Docs Organization:** Arranged all markdown files into `docs/` (`00_OVERVIEW/`, `01_SPECS/`, `02_DEVELOPMENT/`, `03_DECISIONS/`, `04_OPERATIONS/`, `05_CHANGES/`, `06_AUDIT_TRAIL/`) with [docs/README.md](file:///home/hitsh/projects/ripple%20blockchain/docs/README.md).
+- **Final Verification:** `.venv/bin/python -m pytest -rs -q` -> **957 passed, 2 skipped in 12.93s**; `git diff --check` -> **exit 0**.

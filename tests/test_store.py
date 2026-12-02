@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta, timezone
 
+import mongomock
 import pytest
 
 from conftest import NOW, make_result
@@ -299,3 +300,53 @@ def test_tail_lease_has_one_owner_and_rejects_stale_fencing_tokens(store):
     assert not store.tail_lease_valid("host-a", token_a, now=now + timedelta(seconds=502))
     assert store.tail_lease_valid("host-b", token_b, now=now + timedelta(seconds=502))
     assert not store.release_tail_lease("host-a", token_a, now=now + timedelta(seconds=503))
+
+
+def test_backfill_lease_serializes_hosts_and_fences_old_owner(store):
+    now = datetime.now(timezone.utc)
+    token_a = store.claim_backfill_lease("host-a", now=now, lease_seconds=300)
+    assert token_a == 1
+    assert store.claim_backfill_lease("host-b", now=now + timedelta(seconds=1)) is None
+
+    token_b = store.claim_backfill_lease(
+        "host-b", now=now + timedelta(seconds=301), lease_seconds=300)
+    assert token_b == 2
+    assert not store.release_backfill_lease("host-a", token_a, now=now + timedelta(seconds=302))
+    assert store.release_backfill_lease("host-b", token_b, now=now + timedelta(seconds=303))
+
+
+def test_fenced_write_fails_closed_without_transaction_support(cfg):
+    from xrpl_ingest.store import MongoStore, TAIL_OWNER_ID
+
+    store = MongoStore(mongomock.MongoClient(), cfg)
+    store.meta.insert_one({
+        "_id": TAIL_OWNER_ID, "kind": "tail_owner", "worker_id": "worker",
+        "fencing_token": 1, "lease_until": datetime.now(timezone.utc) + timedelta(minutes=5),
+    })
+    with pytest.raises(ConfigError, match="replica-set or sharded transaction support"):
+        store.run_fenced_write("tail", "worker", 1, lambda: store.set_checkpoint(10))
+
+
+def test_rolling_verification_queue_tracks_each_ingested_ledger(store):
+    store.save_ledger_bundle(*bundle(201, 0))
+    store.save_ledger_bundle(*bundle(202, 0))
+    assert store.pending_ledger_verifications(10) == [201, 202]
+    assert store.count_unverified_ledgers() == 2
+
+    store.mark_ledgers_verified(201, 201)
+    store.record_ledger_verification_failure(202, "source unavailable", retry_after_seconds=300)
+    assert store.pending_ledger_verifications(10) == []
+    assert store.count_unverified_ledgers() == 1
+    assert store.pending_ledger_verifications(
+        10, now=datetime.now(timezone.utc) + timedelta(seconds=301)) == [202]
+
+
+def test_rolling_reconciliation_persists_exact_checked_coverage(store):
+    record = store.record_rolling_reconciliation_pass(
+        checked_ledgers=[202, 201, 205], verified_ledgers=[201, 202],
+        remaining_unverified=1, source_ranges=[(201, 203), (205, 206)],
+        node_checked=True)
+    assert record["status"] == "issues"
+    assert record["checked_ranges"] == [[201, 202], [205, 205]]
+    saved = store.meta.find_one({"_id": "rolling_reconciliation"})
+    assert saved["remaining_unverified"] == 1

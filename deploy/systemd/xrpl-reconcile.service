@@ -1,5 +1,5 @@
 # TEMPLATE, NOT TESTED ON A NATIVE LINUX HOST.
-# Configure reconcile_range.txt before enabling xrpl-reconcile.timer.
+# Rolling mode consumes the durable per-ledger verification queue.
 
 [Unit]
 Description=XRPL ingest: bounded deep reconciliation
@@ -14,7 +14,7 @@ User=@USER@
 WorkingDirectory=@REPO_DIR@
 Environment=PYTHONUTF8=1 PYTHONUNBUFFERED=1 "XRPL_INGEST_HOME=@REPO_DIR@"
 ExecStartPre="@REPO_DIR@/.venv/bin/python" -m xrpl_ingest doctor --mongo --node
-ExecStart="@REPO_DIR@/.venv/bin/python" -m xrpl_ingest reconcile --range-file "@REPO_DIR@/reconcile_range.txt" --once
+ExecStart="@REPO_DIR@/.venv/bin/python" -m xrpl_ingest reconcile --rolling --once
 Restart=on-failure
 RestartSec=60
 UMask=0077

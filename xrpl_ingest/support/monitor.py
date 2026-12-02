@@ -17,7 +17,9 @@ import asyncio
 import logging
 import math
 import shutil
+import subprocess
 import time
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Callable, Optional, Tuple
 
@@ -26,7 +28,8 @@ from pymongo.errors import PyMongoError
 from ..config import Config, redact_url
 from ..errors import ConfigError, IngestError, NetworkMismatch
 from ..source import WsSource
-from ..store import LAST_LEDGER_ID, MongoStore, checkpoint_index
+from ..store import (LEDGER_PROGRESS_KIND, RECOVERY_KIND, LAST_LEDGER_ID,
+                     MongoStore, checkpoint_index)
 from .logsetup import format_duration
 
 log = logging.getLogger(__name__)
@@ -131,6 +134,152 @@ FAST_MONGO = {"serverSelectionTimeoutMS": FAST_TIMEOUT_S * 1000,
               "socketTimeoutMS": FAST_TIMEOUT_S * 1000}
 DEFAULT_MAX_LAG = 50
 DEFAULT_MAX_AGE = 120
+RECONCILIATION_STALE_AGE = 600
+
+
+@dataclass(frozen=True)
+class AlertIssue:
+    key: str
+    severity: str
+    message: str
+
+
+def systemd_issues() -> list[AlertIssue]:
+    if shutil.which("systemctl") is None:
+        return [AlertIssue("systemd:unavailable", "critical",
+                           "systemctl is unavailable; service state cannot be monitored")]
+    issues = []
+    for unit in ("xrpl-tail.service", "xrpl-recover.service",
+                 "xrpl-reconcile.timer", "xrpl-monitor.timer"):
+        try:
+            result = subprocess.run(
+                ["systemctl", "is-active", "--quiet", unit],
+                capture_output=True, timeout=5, check=False)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            issues.append(AlertIssue(
+                f"systemd:{unit}", "critical",
+                f"could not check {unit} ({type(exc).__name__})"))
+            continue
+        if result.returncode:
+            issues.append(AlertIssue(
+                f"systemd:{unit}", "critical", f"required systemd unit is not active: {unit}"))
+    for unit in ("xrpl-backfill.service", "xrpl-reconcile.service"):
+        try:
+            result = subprocess.run(
+                ["systemctl", "is-failed", "--quiet", unit],
+                capture_output=True, timeout=5, check=False)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            issues.append(AlertIssue(
+                f"systemd:{unit}", "critical",
+                f"could not check {unit} ({type(exc).__name__})"))
+            continue
+        if result.returncode == 0:
+            issues.append(AlertIssue(
+                f"systemd:{unit}", "high", f"systemd unit is failed: {unit}"))
+    return issues
+
+
+def _database_issues(store: Any, *, now: datetime) -> list[AlertIssue]:
+    issues = []
+    open_jobs = store.meta.count_documents(
+        {"kind": RECOVERY_KIND, "status": {"$in": ["pending", "blocked", "running"]}})
+    if open_jobs:
+        issues.append(AlertIssue(
+            "recovery:unresolved", "high", f"{open_jobs} historical recovery job(s) unresolved"))
+    failed_verifications = store.meta.count_documents(
+        {"kind": LEDGER_PROGRESS_KIND, "verified": {"$ne": True},
+         "verification_status": "failed"})
+    if failed_verifications:
+        issues.append(AlertIssue(
+            "verification:failed", "critical",
+            f"{failed_verifications} ledger deep verification(s) failed"))
+    unverified = store.count_unverified_ledgers()
+    if unverified:
+        oldest = store.meta.find_one(
+            {"kind": LEDGER_PROGRESS_KIND, "status": "ingested", "verified": {"$ne": True}},
+            {"updated_at": 1, "ledger": 1}, sort=[("updated_at", 1)])
+        updated_at = oldest.get("updated_at") if oldest else None
+        if isinstance(updated_at, datetime):
+            if updated_at.tzinfo is None:
+                updated_at = updated_at.replace(tzinfo=timezone.utc)
+            age = (now - updated_at).total_seconds()
+            if age > RECONCILIATION_STALE_AGE:
+                issues.append(AlertIssue(
+                    "verification:stalled", "high",
+                    f"{unverified} ingested ledger(s) await deep verification; oldest pending "
+                    f"ledger {oldest.get('ledger')} has been pending {int(age)} seconds"))
+    failed_ranges = store.meta.count_documents(
+        {"kind": "reconciliation_range", "status": {"$in": ["issues", "incomplete"]}})
+    if failed_ranges:
+        issues.append(AlertIssue(
+            "verification:range-failures", "high",
+            f"{failed_ranges} bounded reconciliation range(s) remain unresolved"))
+    rolling = store.meta.find_one({"_id": "rolling_reconciliation"})
+    if rolling and rolling.get("status") in {"issues", "incomplete"}:
+        issues.append(AlertIssue(
+            "verification:rolling", "high",
+            f"rolling reconciliation is {rolling['status']}; "
+            f"{rolling.get('remaining_unverified', 0)} ledger(s) remain unverified"))
+    return issues
+
+
+def run_monitor(cfg: Config, *, out: Callable[[str], None] = print,
+                store_factory: Optional[Callable[[Config], Any]] = None,
+                source_factory: Optional[Callable[[Config], Any]] = None) -> int:
+    """Check service, ingestion, recovery, and verification state; deliver webhook alerts."""
+    from .alerts import AlertDeliveryError, dispatch_alerts, send_webhook
+
+    if not cfg.alert_webhook_url:
+        out("monitor error: ALERT_WEBHOOK_URL is not configured")
+        return 2
+    store_factory = store_factory or fast_store
+    source_factory = source_factory or fast_source
+    issues = systemd_issues()
+    health_lines = []
+    health_code = asyncio.run(run_health(
+        cfg, out=health_lines.append, store_factory=store_factory,
+        source_factory=source_factory))
+    if health_code:
+        message = redact_url("; ".join(health_lines) or "tail health check failed")
+        issues.append(AlertIssue(
+            "ingestion:stale", "critical" if health_code in (2, 4) else "high", message))
+
+    try:
+        store = store_factory(cfg)
+    except PyMongoError as exc:
+        issues.append(AlertIssue(
+            "monitor:mongo-unavailable", "critical",
+            f"monitor could not query MongoDB ({type(exc).__name__})"))
+        try:
+            for issue in issues:
+                send_webhook(cfg, key=issue.key, severity=issue.severity,
+                             status="firing", message=issue.message)
+        except AlertDeliveryError as alert_error:
+            out(f"monitor error: {alert_error}")
+            return 1
+        out(f"monitor sent {len(issues)} alert(s); MongoDB state is unavailable")
+        return 0
+    try:
+        issues.extend(_database_issues(store, now=datetime.now(timezone.utc)))
+        dispatch_alerts(store, cfg, issues)
+    except PyMongoError as exc:
+        issues.append(AlertIssue(
+            "monitor:mongo-unavailable", "critical",
+            f"monitor could not query MongoDB ({type(exc).__name__})"))
+        try:
+            for issue in issues:
+                send_webhook(cfg, key=issue.key, severity=issue.severity,
+                             status="firing", message=issue.message)
+        except AlertDeliveryError as alert_error:
+            out(f"monitor error: {alert_error}")
+            return 1
+    except AlertDeliveryError as exc:
+        out(f"monitor error: {exc}")
+        return 1
+    finally:
+        store.close()
+    out(f"monitor checks complete; {len(issues)} active alert(s)")
+    return 0
 
 
 def fast_store(cfg: Config) -> MongoStore:
