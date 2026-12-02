@@ -64,3 +64,7 @@
 - Removed unreachable top-level helper `first_line` from `xrpl_ingest/support/runcontrol.py`.
 - Verified `LOG_FORMAT` in `xrpl_ingest/config.py` is actively imported by `tests/test_config.py` and retained it.
 - Verified with `.venv/bin/python -m compileall -q xrpl_ingest tests tools`, `git diff --check`, and `.venv/bin/python -m pytest -rs -q` (`980 passed, 2 skipped in 51.45s`).
+
+## 2026-12-02 — README Complete CLI Command Reference
+- Expanded `## CLI Usage` in `README.md` with a complete table of all 13 `python -m xrpl_ingest` commands, flags/defaults, graceful stop rules, and exit codes (`0`–`6`, `130`).
+- Verified against `python -m xrpl_ingest <cmd> --help` and `git diff --check`.

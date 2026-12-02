@@ -257,6 +257,8 @@ Copy `.env.example` to `.env` (`chmod 600 .env`) and set `MONGO_URI`, `DB_NAME`,
 
 ## CLI Usage
 
+### Quick Examples
+
 ```bash
 python -m xrpl_ingest doctor                  # Check Python, deps, MongoDB rs0, and xrpld
 python -m xrpl_ingest status                  # Show node complete_ledgers & DB progress
@@ -275,7 +277,36 @@ python -m xrpl_ingest monitor                 # Check systemd units & send webho
 python -m xrpl_ingest config                  # Print redacted effective configuration
 ```
 
-Graceful stop: write `current_process=0` or `<command>=0` in `process_status.txt`, or send `SIGTERM` / `Ctrl+C`.
+### All CLI Commands (`python -m xrpl_ingest <command>`)
+
+| Command | Purpose | Options & Flags |
+|---|---|---|
+| `backfill` | Fetch historical ledgers (resumable, multi-process) | `--start START` (default: range file, else `32570`), `--end END` (default: range file, else node's latest validated), `--range-file PATH` (default: `BACKFILL_RANGE_FILE`), `--no-range-file` |
+| `tail` | Follow newly validated ledgers live | *(no command-specific flags)* |
+| `retry-failed` | Re-fetch ledgers recorded in `failed_transactions` | `--max-rounds MAX_ROUNDS` |
+| `recover-gaps` | Automatically ingest and verify persisted historical gaps | `--once` (process at most one due job and exit), `--poll-interval SECONDS` (default: `30`) |
+| `reconcile` | Continuously compare stored ledgers against the XRPL node | `--start START`, `--end END`, `--rolling` (deep-verify newly ingested ledgers from progress queue), `--batch-size N` (default: `250`), `--range-file PATH`, `--interval SECONDS` (default: `300`), `--once` |
+| `verify` | Find missing ledgers and tx-count mismatches in a range | `--start START` *(required)*, `--end END` *(required)*, `--repair` (re-ingest missing/mismatched ledgers), `--deep` (check `parent_hash` links + compare tx hashes, headers, and metadata with node) |
+| `fetch` | Fetch and store one ledger immediately (no chunk progress) | `--ledger N\|validated` *(required: ledger index or `validated`)* |
+| `tx` | Spot-check one stored transaction against the XRPL node | `--hash H` *(required: 64-hex-digit transaction hash)* |
+| `status` | Show node `complete_ledgers`, DB state, and backfill progress | *(no command-specific flags)* |
+| `doctor` | Check installation, config, paths, MongoDB `rs0`, and `xrpld` | `--node` (node checks only), `--mongo` (MongoDB checks only), `--json` (machine-readable output) |
+| `health` | Check whether `tail` is keeping up (`0` healthy, `1` stale, `4` unreachable) | `--max-lag N` (default: `50` ledgers), `--max-age S` (default: `120` seconds) |
+| `monitor` | Check systemd units, ingestion, recovery, and verification; send alerts | *(no command-specific flags)* |
+| `config` | Print effective configuration (secrets redacted) and value sources | *(no command-specific flags)* |
+
+### Exit Codes & Graceful Stop
+
+- **Graceful stop:** Write `current_process=0` (all commands) or `<command>=0` (`tail`, `backfill`, `retry-failed`, `recover-gaps`, `reconcile`) in `PROCESS_STATUS_FILE` (`process_status.txt`), or send `SIGTERM` / `Ctrl+C` (second `Ctrl+C` aborts with exit `130`).
+- **Exit codes:**
+  - `0` — OK / healthy / matching
+  - `1` — Partial failures, stopped early (`stop` file / signal / `MIN_FREE_GB`), `verify` / `tx` mismatch, `health` lagging/stale, or `doctor` warnings
+  - `2` — Config or usage error (including wrong `network_id` or bad MongoDB credentials)
+  - `3` — `backfill` had no failures, but the node lacks some requested ledgers (`complete_ledgers`)
+  - `4` — `xrpld` node or MongoDB unreachable / error
+  - `5` — Another local instance holds this command's lock, or another host owns `live_tail_owner`
+  - `6` — Unexpected internal error (traceback written to log)
+  - `130` — Interrupted (`Ctrl+C`)
 
 ---
 

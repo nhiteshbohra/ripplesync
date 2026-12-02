@@ -4,6 +4,9 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+- Added a complete 13-command CLI reference table and exit-code guide to `README.md`.
+
 ### Fixed
 - Removed `logging` calls inside `request_stop` and `_graceful_sigint` signal handlers (`xrpl_ingest/support/runcontrol.py`) to eliminate `QueueHandler`/`BufferedWriter` deadlock risks on `SIGTERM`/`SIGINT`.
 - Added a 5s timeout to `WsSource._drop` (`conn.ws.close()`) in `xrpl_ingest/source.py`.
