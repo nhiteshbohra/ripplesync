@@ -11,6 +11,7 @@ All notable changes to this project will be documented in this file.
 - Mapped `StopRequested` to exit code `1` (`EXIT_FAILED`), bounded `backfill` heartbeat thread join (`5s`) with `PyMongoError` guard on lease release, and offloaded `_print_ledger_progress` via `asyncio.to_thread` in `xrpl_ingest/cli.py`.
 
 ### Removed
+- Removed unused imports (`threading`, `uuid`, `BACKFILL_LEASE_SECONDS`) from `xrpl_ingest/backfill.py` and dead function `first_line` from `xrpl_ingest/support/runcontrol.py`.
 - Removed Windows-only files (`install.cmd`, `install.ps1`, `deploy/windows/`, `tests/start_overnight.ps1`, `tests/windows_resource_snapshot.ps1`) and their two `skipif(os.name != "nt")` tests in `tests/test_environment_fixes.py`.
 
 ### Checked / Verified

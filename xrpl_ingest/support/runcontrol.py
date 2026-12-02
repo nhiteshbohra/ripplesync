@@ -96,11 +96,6 @@ def text_lines(data: bytes) -> List[str]:
     return decode(data, errors="replace").replace("\x00", "").splitlines()
 
 
-def first_line(data: bytes) -> str:
-    lines = text_lines(data)
-    return lines[0].strip() if lines else ""
-
-
 def _keys(command: Optional[str]) -> set:
     keys = {ALL_KEY}
     if command:

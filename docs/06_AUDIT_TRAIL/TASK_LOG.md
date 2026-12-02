@@ -58,3 +58,9 @@
 - Moved standalone QA/benchmark tools out of `reviews/` and `tests/` into `tools/qa/` (`clio_driver.py`, `reliability_soak.py`) and `tools/benchmarks/` (`benchmark_ingest.py`); removed obsolete WSL1/Windows harnesses (`overnight_remaining.py`, `run_remaining_tests.py`, `wsl_real_sustained.py`).
 - Consolidated `docs/00_OVERVIEW/ARCHITECTURE.md`, moved historical audit reports to `docs/archive/`, fixed `SECURITY.md` branding, and verified all links in `README.md` and `docs/README.md`.
 - Verified `961 passed, 2 skipped` (`pytest -rs -q`), `compileall`, `bash -n`, `git diff --check`, and clean-venv `requirements-dev.txt` install.
+
+## 2026-12-02 — Dead Code & Unused Import Cleanup
+- Removed unused imports (`threading`, `uuid`, `BACKFILL_LEASE_SECONDS`) from `xrpl_ingest/backfill.py`.
+- Removed unreachable top-level helper `first_line` from `xrpl_ingest/support/runcontrol.py`.
+- Verified `LOG_FORMAT` in `xrpl_ingest/config.py` is actively imported by `tests/test_config.py` and retained it.
+- Verified with `.venv/bin/python -m compileall -q xrpl_ingest tests tools`, `git diff --check`, and `.venv/bin/python -m pytest -rs -q` (`980 passed, 2 skipped in 51.45s`).

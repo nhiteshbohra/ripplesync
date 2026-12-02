@@ -5,9 +5,7 @@ import asyncio
 import logging
 import multiprocessing
 import re
-import threading
 import time
-import uuid
 from concurrent.futures import FIRST_COMPLETED, Future, ProcessPoolExecutor, ThreadPoolExecutor, wait
 from concurrent.futures.process import BrokenProcessPool
 from dataclasses import dataclass, field
@@ -26,7 +24,7 @@ from .support.logsetup import (ChunkProgress, setup_logging, setup_worker_loggin
                        start_queue_listener, stop_queue_listener)
 from .source import WsSource
 from .support.runcontrol import StopFlag, any_of, ignore_sigint, install_stop_signal, stop_signalled
-from .store import BACKFILL_LEASE_SECONDS, MongoStore
+from .store import MongoStore
 
 log = logging.getLogger(__name__)
 
