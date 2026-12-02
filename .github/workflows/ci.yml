@@ -64,3 +64,20 @@ jobs:
 
       - name: Run integration tests
         run: python -m pytest -m integration -v
+
+  windows-platform-tests:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dev/test dependencies
+        run: |
+          python -m pip install -r requirements-dev.txt
+
+      - name: Execute Windows-specific tests (zero skips)
+        run: |
+          python -m pytest tests/test_doctor.py::test_env_permissions_not_checked_on_windows tests/test_stopflag.py::test_sigbreak_is_a_graceful_stop -rs -v
