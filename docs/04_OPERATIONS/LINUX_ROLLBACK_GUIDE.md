@@ -64,4 +64,4 @@ If the host has no known-good source/dependency snapshot, keep the services stop
 
 After rollback, production readiness is not restored merely because services start. Confirm source network identity, fresh validated-ledger progress, stored and fully verified progress, failed/recovery job counts, transaction/metadata reconciliation, and absence of stale worker leases. Retain all evidence.
 
-The environment backup is a directory under the repository, not a fully versioned release tree; application source, apt packages, configs, and systemd units still need a separately tested snapshot/rollback design. See [`LINUX_BUG_REGISTER.md`](./LINUX_BUG_REGISTER.md) and [`PRODUCTION_READINESS.md`](./PRODUCTION_READINESS.md).
+The environment backup is a directory under the repository, not a fully versioned release tree; application source, apt packages, configs, and systemd units still need a separately tested snapshot/rollback design. See [`LINUX_BUG_REGISTER.md`](../archive/LINUX_BUG_REGISTER.md) and [`PRODUCTION_READINESS.md`](./PRODUCTION_READINESS.md).

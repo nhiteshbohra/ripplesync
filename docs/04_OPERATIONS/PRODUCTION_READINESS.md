@@ -29,7 +29,7 @@ RippleSync is **not certified or approved for unattended native Linux production
 5. Exercise the configured external webhook against an operator-approved test receiver, including timeout/HTTP failure, and arrange independent monitoring of the monitor timer itself.
 6. Complete 24-hour and 72-hour endurance runs with structured evidence and independent ledger/transaction/metadata reconciliation.
 
-See [`LINUX_BUG_REGISTER.md`](./LINUX_BUG_REGISTER.md), [`LINUX_TEST_RESULTS.md`](./LINUX_TEST_RESULTS.md), and [`LINUX_IMPLEMENTATION_PLAN.md`](./LINUX_IMPLEMENTATION_PLAN.md).
+See [`LINUX_BUG_REGISTER.md`](../archive/LINUX_BUG_REGISTER.md), [`LINUX_TEST_RESULTS.md`](../archive/LINUX_TEST_RESULTS.md), and [`LINUX_IMPLEMENTATION_PLAN.md`](../02_DEVELOPMENT/LINUX_IMPLEMENTATION_PLAN.md).
 
 ## Production data safety
 

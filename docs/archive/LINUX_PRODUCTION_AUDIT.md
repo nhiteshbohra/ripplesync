@@ -8,15 +8,15 @@ The ingestion package retains the existing MongoDB collections, document formats
 
 ## Scope inspected
 
-- Linux entry point: [`install.sh`](./install.sh)
-- Shared install logic: [`setup/common.sh`](./setup/common.sh)
-- Database path guard: [`setup/db_path_guard.sh`](./setup/db_path_guard.sh)
-- Node diagnostic wrapper: [`setup/check_node.sh`](./setup/check_node.sh)
-- XRPL config editor and validator repair: [`setup/edit_cfg.py`](./setup/edit_cfg.py), [`setup/xrpld_check.py`](./setup/xrpld_check.py)
-- Environment writer (read only by inspection; no `.env` values accessed): [`setup/envfile.py`](./setup/envfile.py)
-- Ingest service templates: [`deploy/systemd/xrpl-tail.service`](./deploy/systemd/xrpl-tail.service), [`deploy/systemd/xrpl-backfill.service`](./deploy/systemd/xrpl-backfill.service)
-- Runtime readiness and stop/locking code: [`xrpl_ingest/cli.py`](./xrpl_ingest/cli.py), [`xrpl_ingest/support/runcontrol.py`](./xrpl_ingest/support/runcontrol.py)
-- Dependency declarations: [`requirements.txt`](./requirements.txt), [`requirements-lock.txt`](./requirements-lock.txt)
+- Linux entry point: [`install.sh`](../../install.sh)
+- Shared install logic: [`setup/common.sh`](../../setup/common.sh)
+- Database path guard: [`setup/db_path_guard.sh`](../../setup/db_path_guard.sh)
+- Node diagnostic wrapper: [`setup/check_node.sh`](../../setup/check_node.sh)
+- XRPL config editor and validator repair: [`setup/edit_cfg.py`](../../setup/edit_cfg.py), [`setup/xrpld_check.py`](../../setup/xrpld_check.py)
+- Environment writer (read only by inspection; no `.env` values accessed): [`setup/envfile.py`](../../setup/envfile.py)
+- Ingest service templates: [`deploy/systemd/xrpl-tail.service`](../../deploy/systemd/xrpl-tail.service), [`deploy/systemd/xrpl-backfill.service`](../../deploy/systemd/xrpl-backfill.service)
+- Runtime readiness and stop/locking code: [`xrpl_ingest/cli.py`](../../xrpl_ingest/cli.py), [`xrpl_ingest/support/runcontrol.py`](../../xrpl_ingest/support/runcontrol.py)
+- Dependency declarations: [`requirements.txt`](../../requirements.txt), `requirements-lock.txt` (removed)
 
 Windows setup scripts and WSL-specific QA coordinators are not production deployment surfaces. They were not used to certify Linux behavior.
 
@@ -85,4 +85,4 @@ These are source-level and Windows/WSL-development validations only. They are no
 
 ## Decision
 
-**No-Go for production.** See [`PRODUCTION_READINESS.md`](./PRODUCTION_READINESS.md), [`LINUX_BUG_REGISTER.md`](./LINUX_BUG_REGISTER.md), and [`LINUX_TEST_RESULTS.md`](./LINUX_TEST_RESULTS.md).
+**No-Go for production.** See [`PRODUCTION_READINESS.md`](../04_OPERATIONS/PRODUCTION_READINESS.md), [`LINUX_BUG_REGISTER.md`](./LINUX_BUG_REGISTER.md), and [`LINUX_TEST_RESULTS.md`](./LINUX_TEST_RESULTS.md).

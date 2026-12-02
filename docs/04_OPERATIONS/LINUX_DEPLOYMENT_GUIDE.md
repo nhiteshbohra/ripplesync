@@ -10,7 +10,7 @@ Automatic installer matrix:
 - Debian 11 or 12 on x86_64. The installer supports the XRPL node package but does not install MongoDB; provide an existing local MongoDB or external MongoDB URI.
 - Other Linux releases, ARM64, RHEL-family systems, and WSL are outside automatic-installer certification.
 
-See [`LINUX_PRODUCTION_AUDIT.md`](./LINUX_PRODUCTION_AUDIT.md) and [`PRODUCTION_READINESS.md`](./PRODUCTION_READINESS.md) before any production use. Native installation, service lifecycle, MongoDB transaction, and data qualification remain outstanding.
+See [`LINUX_PRODUCTION_AUDIT.md`](../archive/LINUX_PRODUCTION_AUDIT.md) and [`PRODUCTION_READINESS.md`](./PRODUCTION_READINESS.md) before any production use. Native installation, service lifecycle, MongoDB transaction, and data qualification remain outstanding.
 
 ## Before installation
 
@@ -112,6 +112,6 @@ The stop command sends SIGTERM. SIGKILL and reboot recovery are not yet qualifie
 
 ## Upgrade and rollback
 
-On Linux with CPython 3.12 x86_64, the installer uses [`requirements-linux-py312-x86_64.lock`](./requirements-linux-py312-x86_64.lock), which pins versions and wheel hashes. The lock installed successfully in Ubuntu 24.04 WSL2; native Ubuntu installation remains unverified. Other explicitly accepted Python versions use the range-based `requirements.txt` and are not covered by that Linux lock.
+On Linux with CPython 3.12 x86_64, the installer uses [`requirements-linux-py312-x86_64.lock`](../../requirements-linux-py312-x86_64.lock), which pins versions and wheel hashes. The lock installed successfully in Ubuntu 24.04 WSL2; native Ubuntu installation remains unverified. Other explicitly accepted Python versions use the range-based `requirements.txt` and are not covered by that Linux lock.
 
 The installer builds a candidate `.venv` and checks package consistency before replacing the active environment. It refuses to switch while an ingestion/monitor service or scheduled timer is active and preserves the previous environment in `.venv-backup.*`. Stop services and timers before upgrades. If a candidate fails, the active environment is left untouched; after a successful switch, rollback by stopping services/timers, moving `.venv` aside, and moving the selected backup's `.venv` back into place. The installer self-check passed in WSL using stubs; actual native Linux swap, interruption, and rollback remain unverified. See [`LINUX_ROLLBACK_GUIDE.md`](./LINUX_ROLLBACK_GUIDE.md).

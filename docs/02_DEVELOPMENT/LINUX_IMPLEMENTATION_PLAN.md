@@ -75,4 +75,4 @@
 
 ## Release gate
 
-Production remains **No-Go** until all critical findings in [`LINUX_BUG_REGISTER.md`](./LINUX_BUG_REGISTER.md) are closed and [`PRODUCTION_READINESS.md`](./PRODUCTION_READINESS.md) is supported by native Linux execution evidence. Windows/WSL results do not satisfy any native Linux release gate.
+Production remains **No-Go** until all critical findings in [`LINUX_BUG_REGISTER.md`](../archive/LINUX_BUG_REGISTER.md) are closed and [`PRODUCTION_READINESS.md`](../04_OPERATIONS/PRODUCTION_READINESS.md) is supported by native Linux execution evidence. Windows/WSL results do not satisfy any native Linux release gate.

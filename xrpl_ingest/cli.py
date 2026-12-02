@@ -72,8 +72,8 @@ def build_parser() -> argparse.ArgumentParser:
     fmt = argparse.RawDescriptionHelpFormatter
     p = argparse.ArgumentParser(prog="python -m xrpl_ingest", epilog=f"{STOP_HELP}\n\n{EXIT_CODES}",
                                 formatter_class=fmt,
-                                description=f"xrpl-ingest {__version__}: XRPL history from a "
-                                            "local xrpld node into MongoDB")
+                                description=f"RippleSync (xrpl-ingest {__version__}): independent XRP Ledger "
+                                            "data synchronization system into MongoDB")
     sub = p.add_subparsers(dest="command", required=True)
 
     def add(name: str, help_: str) -> argparse.ArgumentParser:

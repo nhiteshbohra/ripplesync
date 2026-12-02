@@ -55,4 +55,4 @@ The latest complete no-integration run includes the current reliability and depl
 - Tail, recovery, and backfill fencing now uses MongoDB transactions and fails closed without a replica-set/sharded topology. Transaction conflict and failover behavior remains unverified against a real MongoDB deployment; backfill is one-host-at-a-time, not distributed across hosts.
 - Alert dispatch passed against a loopback receiver only. External endpoint authentication/policy, successful delivery, and outage behavior remain unverified.
 
-Production status remains **No-Go**. See [`PRODUCTION_READINESS.md`](./PRODUCTION_READINESS.md).
+Production status remains **No-Go**. See [`PRODUCTION_READINESS.md`](../04_OPERATIONS/PRODUCTION_READINESS.md).

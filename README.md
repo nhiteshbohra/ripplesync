@@ -1,12 +1,12 @@
 # RippleSync
 
-**An independent data-ingestion and indexing pipeline for Ripple ecosystem developers working with the XRP Ledger (XRPL).** Backfill historical ledgers, stream validated ledgers, and store ledger, transaction, and metadata records in MongoDB with resumable processing and gap recovery.
+**An independent XRP Ledger (XRPL) data synchronization system that retrieves historical ledger data and continuously synchronizes newly validated ledgers into MongoDB.** Supports historical backfilling, live ledger synchronization, data verification, recovery, and resumable ingestion.
 
 [![CI](https://github.com/nhiteshbohra/ripplesync/actions/workflows/ci.yml/badge.svg)](https://github.com/nhiteshbohra/ripplesync/actions/workflows/ci.yml)
 ![Python 3.12](https://img.shields.io/badge/python-3.12-blue.svg)
 ![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)
 
-> **Disclaimer:** RippleSync is an independent open-source project and is **not affiliated with, endorsed by, or sponsored by Ripple Labs**. It is a data-ingestion and indexing pipeline for developers—not a wallet, exchange, or XRP price/trading tracker.
+> **Disclaimer:** RippleSync is an independent open-source project and is **not affiliated with, endorsed by, or sponsored by Ripple Labs**. It is a ledger data synchronization system for MongoDB—not a wallet, exchange, or XRP price/trading tracker.
 
 `xrpl_ingest` copies validated XRP Ledger (XRPL) headers, transactions, and full transaction metadata from an operator's own `xrpld` node into MongoDB via WebSocket JSON-RPC (API v2). It supports parallel historical backfill, continuous live `tail`, transaction-fenced worker leases, automated gap recovery, and deep payload verification.
 
