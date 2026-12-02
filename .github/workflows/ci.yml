@@ -1,0 +1,61 @@
+name: CI
+
+on:
+  push:
+    branches: [main, test]
+  pull_request:
+
+jobs:
+  unit-and-lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install locked dependencies
+        run: python -m pip install --require-hashes --only-binary=:all: -r requirements-linux-py312-x86_64.lock
+
+      - name: Shell syntax & whitespace checks
+        run: |
+          bash -n install.sh setup/*.sh
+          git diff --check
+
+      - name: Run unit test suite
+        env:
+          XRPL_INGEST_NO_INTEGRATION: "1"
+        run: python -m pytest -rs -q
+
+  integration-mongo-rs:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Start MongoDB 8.0 single-node replica set
+        run: |
+          docker run -d --name mongo-rs -p 27017:27017 mongo:8.0 --replSet rs0 --bind_ip_all
+          for i in $(seq 1 30); do
+            if docker exec mongo-rs mongosh --quiet --eval "db.adminCommand('ping').ok" >/dev/null 2>&1; then
+              break
+            fi
+            sleep 1
+          done
+          docker exec mongo-rs mongosh --quiet --eval 'rs.initiate({_id: "rs0", members: [{_id: 0, host: "127.0.0.1:27017"}]})'
+          for i in $(seq 1 30); do
+            if [ "$(docker exec mongo-rs mongosh --quiet --eval 'db.hello().isWritablePrimary')" = "true" ]; then
+              break
+            fi
+            sleep 1
+          done
+
+      - name: Install locked dependencies
+        run: python -m pip install --require-hashes --only-binary=:all: -r requirements-linux-py312-x86_64.lock
+
+      - name: Run integration tests
+        run: python -m pytest -m integration -v

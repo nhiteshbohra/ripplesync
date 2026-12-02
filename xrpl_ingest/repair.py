@@ -277,7 +277,10 @@ async def compare_ledger_payloads(source: Any, store: Any, indices: List[int], *
                 return
             try:
                 result = await _fetch_ledger(source, index, retry, sleep)
-                expected_ledger, _, expected_metadata = parse_ledger_result(index, result)
+                if len(result.get("transactions") or ()) >= 64:
+                    expected_ledger, _, expected_metadata = await asyncio.to_thread(parse_ledger_result, index, result)
+                else:
+                    expected_ledger, _, expected_metadata = parse_ledger_result(index, result)
                 actual_ledger = await asyncio.to_thread(store.ledger_doc, index)
                 actual_metadata = await asyncio.to_thread(store.metadata_docs, index)
                 if actual_ledger is None:

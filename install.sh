@@ -433,7 +433,7 @@ case "$(uname -s)" in
     echo "Activate with: source .venv/bin/activate; then run: python -m pytest -v"
     exit 0 ;;
   Linux) ;;
-  *) die "Windows: run install.cmd. Other systems: see README.md 'Manual setup'" ;;
+  *) die "Unsupported OS ($OS_NAME): see README.md 'Manual setup'" ;;
 esac
 detect
 

@@ -247,9 +247,12 @@ def _cmd_tail(run: Run) -> int:
     try:
         code = asyncio.run(_run_tail(run.cfg, store, run.stop, worker_id, token))
     finally:
-        released = store.release_tail_lease(worker_id, token)
-        if not released:
-            log.warning("live-tail lease %s was already superseded", token)
+        try:
+            released = store.release_tail_lease(worker_id, token)
+            if not released:
+                log.warning("live-tail lease %s was already superseded", token)
+        except PyMongoError as e:
+            log.warning("could not release live-tail lease cleanly: %s", e)
     return EXIT_FAILED if guard.tripped else code
 
 
@@ -642,7 +645,10 @@ async def _run_tail(cfg: Config, store: MongoStore, stop, worker_id: str, token:
     finally:
         await source.close()
         heartbeat_done.set()
-        await heartbeat_task
+        try:
+            await asyncio.wait_for(heartbeat_task, timeout=5.0)
+        except asyncio.TimeoutError:
+            heartbeat_task.cancel()
     return EXIT_FAILED if lease_lost else EXIT_OK
 
 

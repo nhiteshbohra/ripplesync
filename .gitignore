@@ -2,6 +2,7 @@
 .env
 .env.*
 !.env.example
+*.bak.*
 
 # Python caches and tooling
 __pycache__/
