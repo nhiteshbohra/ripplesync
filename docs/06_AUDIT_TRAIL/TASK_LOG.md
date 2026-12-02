@@ -75,3 +75,7 @@
 ## 2026-12-02 — Merge Duplicate Requirement & Range Example Files
 - Merged `requirements-dev.txt` (`pytest`, `mongomock`) into `requirements.txt` and removed `requirements-dev.txt` (retaining `requirements-linux-py312-x86_64.lock` for hash-locked Linux Python 3.12 installs).
 - Merged `reconcile_range.txt.example` into `backfill_range.txt.example` and removed `reconcile_range.txt.example`, updating `.github/workflows/ci.yml`, `setup/common.sh`, `deploy/systemd/xrpl-reconcile.timer`, `README.md`, and `docs/ARCHITECTURE.md`.
+
+## 2026-12-02 — Sliding-Window Cap (20) on `ledger_progress` in `last_processed_block_no`
+- Added `MongoStore.prune_ledger_progress(keep=20)` (sharing `_prune_progress` with `prune_verified_ledger_progress(keep=10)`) and called it from `save_ledger_bundles` and `record_ledger_attempt` in `xrpl_ingest/store.py`.
+- Added regression test `test_save_ledger_bundle_retains_at_most_twenty_progress_docs` in `tests/test_store.py`.

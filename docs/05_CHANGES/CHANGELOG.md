@@ -9,6 +9,7 @@ All notable changes to this project will be documented in this file.
 - Added a complete 13-command CLI reference table and exit-code guide to `README.md`.
 
 ### Fixed
+- Bounded `ledger_progress` documents in `last_processed_block_no` to at most `20` recent ledgers on every write (`save_ledger_bundles` and `record_ledger_attempt` via `MongoStore.prune_ledger_progress(keep=20)`), so `last_processed_block_no` stays bounded even without `reconcile` running.
 - Removed `logging` calls inside `request_stop` and `_graceful_sigint` signal handlers (`xrpl_ingest/support/runcontrol.py`) to eliminate `QueueHandler`/`BufferedWriter` deadlock risks on `SIGTERM`/`SIGINT`.
 - Added a 5s timeout to `WsSource._drop` (`conn.ws.close()`) in `xrpl_ingest/source.py`.
 - Fixed `run_backfill(..., inline=True)` reusing a closed-loop `WsSource` across `discover()` and `run_all()`, and added a 15s grace-period escalation in `_run_pool` before terminating wedged workers (`xrpl_ingest/backfill.py`).

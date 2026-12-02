@@ -229,6 +229,7 @@ class MongoStore:
                 )
                 for d, _, _ in bundles
             ], ordered=False)
+            self.prune_ledger_progress(keep=20)
 
     @staticmethod
     def _validate_bundle(ledger: Dict[str, Any], txs: List[Dict[str, Any]],
@@ -567,6 +568,7 @@ class MongoStore:
              "$inc": {"attempts": 1}},
             upsert=True,
         )
+        self.prune_ledger_progress(keep=20)
 
     def mark_ledgers_verified(self, start: int, end: int, *, keep_recent: int = 10) -> None:
         if start > end:
@@ -580,28 +582,28 @@ class MongoStore:
         )
         self.prune_verified_ledger_progress(keep=keep_recent)
 
+    def prune_ledger_progress(self, keep: int = 20) -> int:
+        """Retain only the latest `keep` ledger_progress docs; delete older ones."""
+        return self._prune_progress({"kind": LEDGER_PROGRESS_KIND}, keep)
+
     def prune_verified_ledger_progress(self, keep: int = 10) -> int:
         """Retain only the latest `keep` verified ledger_progress docs; delete older ones."""
+        return self._prune_progress({"kind": LEDGER_PROGRESS_KIND, "verified": True}, keep)
+
+    def _prune_progress(self, query: Dict[str, Any], keep: int) -> int:
         if keep < 0:
             raise ValueError("keep must be non-negative")
         if keep == 0:
-            return self.meta.delete_many(
-                {"kind": LEDGER_PROGRESS_KIND, "verified": True}
-            ).deleted_count
+            return self.meta.delete_many(query).deleted_count
         recent = list(
-            self.meta.find(
-                {"kind": LEDGER_PROGRESS_KIND, "verified": True},
-                {"ledger": 1, "_id": 0},
-            )
+            self.meta.find(query, {"ledger": 1, "_id": 0})
             .sort("ledger", DESCENDING)
             .limit(keep)
         )
         if len(recent) < keep:
             return 0
         cutoff = recent[-1]["ledger"]
-        return self.meta.delete_many(
-            {"kind": LEDGER_PROGRESS_KIND, "verified": True, "ledger": {"$lt": cutoff}}
-        ).deleted_count
+        return self.meta.delete_many({**query, "ledger": {"$lt": cutoff}}).deleted_count
 
     def pending_ledger_verifications(self, limit: int, *,
                                      now: Optional[datetime] = None) -> List[int]:

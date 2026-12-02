@@ -363,3 +363,12 @@ def test_mark_ledgers_verified_retains_only_last_ten_verified_progress_docs(stor
     )
     assert verified == list(range(105, 115))  # only latest 10 retained (100..104 deleted)
     assert store.pending_ledger_verifications(10) == [115]  # unverified preserved
+
+
+def test_save_ledger_bundle_retains_at_most_twenty_progress_docs(store):
+    for n in range(1, 67):
+        store.save_ledger_bundle(*bundle(n, 0))
+    kept = sorted(
+        d["ledger"] for d in store.meta.find({"kind": "ledger_progress"}, {"ledger": 1})
+    )
+    assert kept == list(range(47, 67))  # sliding window of 20 most recent ledgers
