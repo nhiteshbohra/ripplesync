@@ -757,3 +757,28 @@ def test_node_warnings_end_up_in_the_ledger_doc():
         return {**ok(req, make_result(req["ledger_index"])), "warnings": WARN}
     ledger_doc, _, _ = parse_ledger_result(5, _get_ledger(handler))
     assert ledger_doc["warnings"] == WARN
+
+
+def test_round_robin_distributes_requests_across_servers():
+    from conftest import make_result
+
+    hits = []
+
+    async def run():
+        async def connect(url, **kw):
+            def handler(req):
+                if req["command"] == "server_info":
+                    return info_reply(req)
+                hits.append(url)
+                return ok(req, make_result(req["ledger_index"]))
+            return FakeWs(handler)
+
+        src = WsSource(["ws://n1", "ws://n2"], connect_fn=connect, round_robin=True)
+        try:
+            for idx in (1, 2, 3, 4):
+                await src.get_ledger(idx)
+        finally:
+            await src.close()
+
+    asyncio.run(run())
+    assert hits == ["ws://n1", "ws://n2", "ws://n1", "ws://n2"]

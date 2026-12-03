@@ -205,8 +205,7 @@ class MongoStore:
                     for _, _, metas in bundles for d in metas]
         if meta_ops:
             self.metas.bulk_write(meta_ops, ordered=False)
-        for ledger_doc, tx_docs, meta_docs in bundles:
-            self._verify_bundle_readback(ledger_doc, tx_docs, meta_docs)
+        self._verify_bundles_readback(bundles)
         if len(bundles) == 1:
             d = bundles[0][0]
             self.ledgers.replace_one({"block_number": d["block_number"]}, d, upsert=True)
@@ -256,6 +255,41 @@ class MongoStore:
             raise ValueError(f"ledger {index}: transaction and metadata hashes differ")
         if any(doc.get("block_number") != index for doc in txs + metas):
             raise ValueError(f"ledger {index}: child document belongs to another ledger")
+
+    def _verify_bundles_readback(self, bundles: list) -> None:
+        if not bundles:
+            return
+        if len(bundles) == 1:
+            self._verify_bundle_readback(*bundles[0])
+            return
+        block_numbers = [ledger_doc["block_number"] for ledger_doc, _, _ in bundles]
+        tx_by_block: Dict[int, List[Optional[str]]] = {n: [] for n in block_numbers}
+        for doc in self.txs.find({"block_number": {"$in": block_numbers}},
+                                 {"block_number": 1, "hash": 1, "_id": 0}):
+            b = doc.get("block_number")
+            if b in tx_by_block:
+                h = doc.get("hash")
+                tx_by_block[b].append(h if isinstance(h, str) else None)
+        meta_by_block: Dict[int, List[Optional[str]]] = {n: [] for n in block_numbers}
+        for doc in self.metas.find({"block_number": {"$in": block_numbers}},
+                                   {"block_number": 1, "transaction_hash": 1, "_id": 0}):
+            b = doc.get("block_number")
+            if b in meta_by_block:
+                h = doc.get("transaction_hash")
+                meta_by_block[b].append(h if isinstance(h, str) else None)
+        for ledger_doc, tx_docs, meta_docs in bundles:
+            index = ledger_doc["block_number"]
+            expected = {doc["hash"] for doc in tx_docs}
+            tx_rows = tx_by_block[index]
+            meta_rows = meta_by_block[index]
+            actual = {h for h in tx_rows if h is not None}
+            actual_meta = {h for h in meta_rows if h is not None}
+            if (len(tx_rows) != len(tx_docs) or actual != expected
+                    or len(meta_rows) != len(meta_docs) or actual_meta != expected):
+                raise RuntimeError(
+                    f"ledger {index}: MongoDB read-back incomplete "
+                    f"(transactions {len(actual)}/{len(expected)}, "
+                    f"metadata {len(actual_meta)}/{len(expected)})")
 
     def _verify_bundle_readback(self, ledger: Dict[str, Any], txs: List[Dict[str, Any]],
                                 metas: List[Dict[str, Any]]) -> None:

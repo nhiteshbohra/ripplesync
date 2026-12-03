@@ -103,3 +103,8 @@
 ## 2026-12-03 — Immediate RAM Release After Ledger Persistence
 - Added `release_memory()` (`gc.collect()` + Linux `libc.malloc_trim(0)`) in `xrpl_ingest/fetcher.py` (called after `persist_bundles` in `ingest_ledger`) and cleared/released `batch` in `xrpl_ingest/backfill.py` (`writer`) immediately after `write(batch)`.
 - Added `test_ingest_ledger_releases_memory_after_persist` in `tests/test_fetcher.py`.
+
+## 2026-12-03 — Phases 1–3 Performance & Request-Scaling Upgrade
+- **Phase 1 (`xrpl_ingest/store.py`):** Batched `_verify_bundle_readback` via `_verify_bundles_readback` (`2` `$in` queries instead of `2*N` per batch).
+- **Phase 2 (`xrpl_ingest/backfill.py`):** Increased `WRITE_BATCH_LEDGERS=32`, `WRITE_BATCH_DOCUMENTS=4000`, and moved `release_memory()` to chunk completion while keeping `batch.clear()` per batch.
+- **Phase 3 (`xrpl_ingest/source.py`, `xrpl_ingest/config.py`, `docs/04_OPERATIONS/ENVIRONMENT_VARS.md`):** Added `SOURCE_ROUND_ROBIN` / `WsSource(..., round_robin=True)` for multi-node request scaling across `SERVERS`, plus `test_round_robin_distributes_requests_across_servers` in `tests/test_source.py`.

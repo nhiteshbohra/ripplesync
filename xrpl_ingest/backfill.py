@@ -30,8 +30,8 @@ log = logging.getLogger(__name__)
 
 COMMAND = "backfill"  # stop-file key and lock name
 POLL_SECONDS = 1.0  # the parent re-checks stop file / signals / disk this often
-WRITE_BATCH_LEDGERS = 16
-WRITE_BATCH_DOCUMENTS = 2000
+WRITE_BATCH_LEDGERS = 32
+WRITE_BATCH_DOCUMENTS = 4000
 WRITE_WORKERS = 16  # capped by CONCURRENCY; preserve the existing default write parallelism
 
 
@@ -154,7 +154,6 @@ async def process_chunk(source: Any, store: Any, chunk: Range, *, concurrency: i
             await write(batch)
             batch.clear()
             del batch, item
-            release_memory()
 
     producers = [asyncio.create_task(producer()) for _ in range(max(1, concurrency))]
 
@@ -172,6 +171,7 @@ async def process_chunk(source: Any, store: Any, chunk: Range, *, concurrency: i
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
         await asyncio.to_thread(transforms.shutdown, wait=True, cancel_futures=True)
+        release_memory()
     if res.unrecorded:
         log.error("chunk %d-%d: %d failed ledgers could not be recorded; chunk left unmarked so "
                   "the next backfill redoes it", chunk[0], chunk[1], res.unrecorded)

@@ -10,6 +10,7 @@ All configuration is loaded via `xrpl_ingest/config.py` from `.env` (or `ENV_FIL
 | `MONGO_URI_FILE` | `""` | File containing `MONGO_URI` (0600 recommended). |
 | `DB_NAME` | `xrpl_data_collection` | Target MongoDB database (`xrpl_test` in test mode). |
 | `SERVERS` | `ws://127.0.0.1:6006` | Comma-separated `xrpld` WebSocket endpoints. |
+| `SOURCE_ROUND_ROBIN` | `0` | Set to `1` to round-robin requests across all healthy `SERVERS` instead of primary+failover. |
 | `EXPECTED_NETWORK_ID` | `0` | Expected XRPL network ID (`0` = mainnet). |
 | `NUM_PROCESSES` | `4` | Worker processes for `backfill`. |
 | `CONCURRENCY` | `16` | Concurrent ledger fetches per worker. |

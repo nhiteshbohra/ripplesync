@@ -79,7 +79,8 @@ class WsSource:
                  expected_network_id: Optional[int] = 0, max_message_bytes: int = 64 * 1024 * 1024,
                  connect_fn: Optional[ConnectFn] = None,
                  sleep: Callable[[float], Awaitable[None]] = asyncio.sleep, jitter: bool = True,
-                 stop_check: Callable[[], bool] = lambda: False):
+                 stop_check: Callable[[], bool] = lambda: False,
+                 round_robin: bool = False):
         if not servers:
             raise ValueError("at least one server is required")
         self.servers = tuple(servers)
@@ -94,6 +95,9 @@ class WsSource:
         self._sleep = sleep
         self._stop_check = stop_check  # checked between connect attempts (stop file / SIGTERM)
         self._conn: Optional[_Conn] = None
+        self._pool: list[Optional[_Conn]] = [None] * len(self.servers)
+        self._rr_index = 0
+        self.round_robin = round_robin
         self._lock: Optional[asyncio.Lock] = None
         self._ids = itertools.count(1)
         self._next_server = 0
@@ -103,7 +107,8 @@ class WsSource:
         return cls(cfg.servers, request_timeout=cfg.request_timeout, connect_retries=cfg.max_retries,
                    backoff_base=cfg.reconnect_delay_base, backoff_max=cfg.backoff_max,
                    expected_network_id=cfg.expected_network_id,
-                   max_message_bytes=cfg.max_message_bytes, **kw)
+                   max_message_bytes=cfg.max_message_bytes,
+                   round_robin=cfg.source_round_robin, **kw)
 
     # -- connection management ------------------------------------------------
 
@@ -113,17 +118,32 @@ class WsSource:
     async def _get_conn(self) -> _Conn:
         if self._lock is None:
             self._lock = asyncio.Lock()
+        if self.round_robin and len(self.servers) > 1:
+            slot = self._rr_index
+            self._rr_index = (self._rr_index + 1) % len(self.servers)
+            conn = self._pool[slot]
+            if conn is not None and not conn.closed:
+                return conn
+            async with self._lock:
+                conn = self._pool[slot]
+                if conn is not None and not conn.closed:
+                    return conn
+                conn = await self._open(start_index=slot)
+                self._pool[slot] = conn
+                self._conn = conn
+                return conn
         async with self._lock:  # one reconnect at a time, others wait and reuse it
             if self._conn is not None and not self._conn.closed:
                 return self._conn
             self._conn = await self._open()
             return self._conn
 
-    async def _open(self) -> _Conn:
+    async def _open(self, start_index: Optional[int] = None) -> _Conn:
         last: Optional[BaseException] = None
         mismatched = 0
+        base_index = self._next_server if start_index is None else start_index
         for offset in range(len(self.servers)):
-            server_index = (self._next_server + offset) % len(self.servers)
+            server_index = (base_index + offset) % len(self.servers)
             url = self.servers[server_index]
             for attempt in range(self.connect_retries):
                 if self._stop_check():  # before every attempt, so also right after a backoff
@@ -201,8 +221,13 @@ class WsSource:
 
     async def close(self) -> None:
         conn, self._conn = self._conn, None
+        pool, self._pool = self._pool, [None] * len(self.servers)
         self._lock = None
-        await self._drop(conn)
+        seen = set()
+        for c in (conn, *pool):
+            if c is not None and id(c) not in seen:
+                seen.add(id(c))
+                await self._drop(c)
 
     async def failover(self) -> bool:
         """Rotate to the next endpoint when an RPC error may be endpoint-specific."""
