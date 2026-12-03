@@ -99,3 +99,7 @@
 ## 2026-12-03 — Manual-Only Setup & Removal of Automated Installers
 - Removed `install.sh`, `setup/` (`common.sh`, `db_path_guard.sh`, `edit_cfg.py`, `envfile.py`, `xrpld_check.py`, `check_node.sh`), and installer-only tests; moved `monitor_services.sh` to `deploy/systemd/monitor_services.sh`.
 - Rewrote `README.md` with a complete line-by-line, step-by-step **Manual Installation & Setup** guide covering `xrpld` installation/sync checks, MongoDB `8.0` `rs0` setup, `.venv`/`.env`, `doctor`/`config`/`status` pre-flight checks, starting `tail`/`backfill`, and manual `systemd` unit installation.
+
+## 2026-12-03 — Immediate RAM Release After Ledger Persistence
+- Added `release_memory()` (`gc.collect()` + Linux `libc.malloc_trim(0)`) in `xrpl_ingest/fetcher.py` (called after `persist_bundles` in `ingest_ledger`) and cleared/released `batch` in `xrpl_ingest/backfill.py` (`writer`) immediately after `write(batch)`.
+- Added `test_ingest_ledger_releases_memory_after_persist` in `tests/test_fetcher.py`.

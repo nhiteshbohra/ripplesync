@@ -18,7 +18,7 @@ from .config import Config, redact_url
 from .config import FIRST_LEDGER
 from .support.monitor import DiskGuard
 from .errors import IngestError, TransientError
-from .fetcher import RetryPolicy, Sleep, failed_ledger, ingest_ledger, persist_bundles, prepare_ledger
+from .fetcher import RetryPolicy, Sleep, failed_ledger, ingest_ledger, persist_bundles, prepare_ledger, release_memory
 from .ledger_ranges import Range, parse_complete_ledgers, plan_chunks
 from .support.logsetup import (ChunkProgress, setup_logging, setup_worker_logging,
                        start_queue_listener, stop_queue_listener)
@@ -152,6 +152,9 @@ async def process_chunk(source: Any, store: Any, chunk: Range, *, concurrency: i
                 batch.append(item)
                 documents += 1 + len(item[1]) + len(item[2])
             await write(batch)
+            batch.clear()
+            del batch, item
+            release_memory()
 
     producers = [asyncio.create_task(producer()) for _ in range(max(1, concurrency))]
 

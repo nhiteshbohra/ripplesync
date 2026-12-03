@@ -5,6 +5,7 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Changed
+- Added `release_memory()` (`gc.collect()` + Linux `malloc_trim(0)`) in `xrpl_ingest/fetcher.py` and `xrpl_ingest/backfill.py` so fetched ledger bundles and write batches are released from RAM immediately after MongoDB persistence.
 - Changed `_auto_retry_failed` in `xrpl_ingest/tail.py` to trigger **only** when `>= 100` failed ledgers are queued (removed the 60-second periodic timer trigger to avoid unnecessary CPU/RAM checks).
 - Expanded `README.md` with a step-by-step **Installation & Setup** guide covering automated `install.sh` (`--mode test` / `--mode server`), manual/developer `.venv` + `.env` setup, MongoDB `rs0` initialization, and `systemd` quick commands.
 - Added a complete 13-command CLI reference table and exit-code guide to `README.md`.

@@ -175,3 +175,17 @@ def test_sleep_called_between_attempts_only(store):
     src = FakeSource({100: [RequestTimeout("t")] * 5})
     run(ingest_ledger(src, store, 100, RetryPolicy(3, 1, 30, jitter=False), sleep=rec))
     assert delays == [1, 2]
+
+
+def test_ingest_ledger_releases_memory_after_persist(store, monkeypatch):
+    from xrpl_ingest import fetcher
+    called = {"count": 0}
+    orig = fetcher.release_memory
+
+    def spy():
+        called["count"] += 1
+        orig()
+
+    monkeypatch.setattr(fetcher, "release_memory", spy)
+    res = run(ingest_ledger(FakeSource(), store, 100, FAST_RETRY))
+    assert res.ok and called["count"] == 1

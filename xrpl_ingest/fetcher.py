@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import asyncio
+import gc
 import logging
 import random
+import sys
 import time
 from concurrent.futures import Executor
 from dataclasses import dataclass, field
@@ -129,6 +131,29 @@ async def failed_ledger(store: Any, index: int, error: Exception) -> IngestResul
     return IngestResult(index, False, error=last_error)
 
 
+_LIBC: Any = None
+_LIBC_CHECKED = False
+
+
+def release_memory() -> None:
+    """Collect unreachable objects and ask glibc (on Linux) to return freed pages to the OS."""
+    global _LIBC, _LIBC_CHECKED
+    gc.collect()
+    if not _LIBC_CHECKED:
+        _LIBC_CHECKED = True
+        if sys.platform.startswith("linux"):
+            try:
+                import ctypes
+                _LIBC = ctypes.CDLL("libc.so.6")
+            except OSError:
+                _LIBC = None
+    if _LIBC is not None:
+        try:
+            _LIBC.malloc_trim(0)
+        except Exception:
+            pass
+
+
 async def ingest_ledger(source: Any, store: Any, index: int, retry: RetryPolicy, *,
                         clear_failure: bool = False, sleep: Sleep = asyncio.sleep) -> IngestResult:
     """Never raises (except cancellation). Reuses prepared data on database retries."""
@@ -137,7 +162,10 @@ async def ingest_ledger(source: Any, store: Any, index: int, retry: RetryPolicy,
         if record_attempt is not None:
             await asyncio.to_thread(record_attempt, index)
         bundle = await prepare_ledger(source, index, retry, sleep=sleep)
+        tx_count = len(bundle[1])
         await persist_bundles(store, [bundle], retry, clear_failure=clear_failure, sleep=sleep)
-        return IngestResult(index, True, len(bundle[1]))
+        del bundle
+        release_memory()
+        return IngestResult(index, True, tx_count)
     except Exception as e:
         return await failed_ledger(store, index, e)
