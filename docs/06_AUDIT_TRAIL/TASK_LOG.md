@@ -118,3 +118,4 @@
 - Added `SOURCE_COOLDOWN_SECONDS` (`WsSource` per-server circuit breaker), `SOURCE_CONNS_PER_SERVER` (multi-socket pooling per server), `WsSource.server_health()`, `WsSource.probe_health()` in `xrpl_ingest/source.py`, and `MONGO_MAX_POOL_SIZE` in `xrpl_ingest/config.py`.
 - Added unit tests in `tests/test_source.py` and `tests/test_config.py`, and updated `README.md` with High-Throughput & High-Availability Tuning guidance.
 - Updated `.env.example` with `SOURCE_ROUND_ROBIN`, `SOURCE_COOLDOWN_SECONDS`, `SOURCE_CONNS_PER_SERVER`, `MONGO_MAX_POOL_SIZE`, and `BACKFILL_FAST_BULK`.
+- Restructured `.env.example` into 7 clearly explained sections for end-user readability.
