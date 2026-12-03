@@ -83,3 +83,7 @@
 ## 2026-12-03 — Automatic Failed-Ledger Retry Inside `tail`
 - Added `_auto_retry_failed` to `xrpl_ingest/tail.py` so live `tail` automatically re-ingests ledgers from `failed_transactions` every 60s or immediately when `>= 100` failed ledgers are queued (up to 100 per sweep, lease-fenced via `_FencedTailStore`).
 - Added unit tests `test_tail_auto_retries_failed_ledgers_after_interval` and `test_tail_auto_retries_immediately_at_100_failed_threshold` in `tests/test_tail.py` (`31 passed`).
+
+## 2026-12-03 — Cooldown Backoff on Unrecoverable `>= 100` Failed Ledgers in `tail`
+- Added `cooldown_until` backoff in `_auto_retry_failed` (`xrpl_ingest/tail.py`) when `recovered == 0`, preventing tight-loop retries when `>= 100` pruned/unrecoverable ledgers are in `failed_transactions`.
+- Added regression test `test_tail_auto_retry_backs_off_when_100_failed_are_unrecoverable` in `tests/test_tail.py`.

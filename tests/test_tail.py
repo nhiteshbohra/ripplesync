@@ -402,3 +402,17 @@ def test_tail_auto_retries_immediately_at_100_failed_threshold(store):
     assert last == 100
     assert store.list_failed() == []
     assert store.ledgers.count_documents({}) == 100
+
+
+def test_tail_auto_retry_backs_off_when_100_failed_are_unrecoverable(store):
+    for n in range(1, 101):
+        store.record_failure(n, "pruned")
+    store.set_checkpoint(100)
+    src = FakeSource({n: [RpcError("lgrNotFound")] * 5 for n in range(1, 101)}, latest=100)
+    ticks = iter([0.0, 0.0, 1.0, 2.0])
+    asyncio.run(tail(src, store, FAST_RETRY, poll_interval=0.0,
+                     stop_check=lambda: False, sleep=lambda _: no_sleep(None),
+                     max_iterations=3, retry_failed_interval=60.0,
+                     failed_batch_limit=100, clock=lambda: next(ticks, 2.0)))
+    # Tried once at t=0.0, recovered 0 -> backed off until t=60.0 (did NOT repeat at t=1.0 or t=2.0)
+    assert len(src.calls) == 100
