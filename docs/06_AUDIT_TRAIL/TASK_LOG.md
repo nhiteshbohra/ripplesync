@@ -125,3 +125,4 @@
 - Added `AdaptiveConcurrency` (AIMD) in `xrpl_ingest/fetcher.py` and wired it into `process_chunk()` in `xrpl_ingest/backfill.py`.
 - Added unit tests in `tests/test_source.py` and `tests/test_fetcher.py`, and updated `README.md` and `docs/05_CHANGES/CHANGELOG.md`.
 - Rewrote `README.md` for complete beginner clarity (plain-English XRPL/`xrpld`/`rs0` overview, step-by-step setup explanations, `server_info` field table, and beginner troubleshooting table).
+- Refined `README.md` with end-to-end data flow walkthrough, complete module-by-module guide (`xrpl_ingest/`, `support/`, `deploy/systemd/`, `tools/`), and expanded MongoDB collection fields & query examples.

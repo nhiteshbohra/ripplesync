@@ -32,7 +32,9 @@ If you have never worked with the XRP Ledger before, here are the 4 things you n
   - [Step 5: Pre-Flight Check (`doctor`, `config`, `status`)](#step-5-pre-flight-verification-before-starting-sync)
   - [Step 6: Start Syncing, Verify Data & Run in Background](#step-6-start-synchronization--monitor)
 - [CLI Usage & All Commands](#cli-usage)
+- [How RippleSync Works End-to-End](#how-ripplesync-works-end-to-end)
 - [Architecture](#architecture)
+- [Complete Module-by-Module Guide](#complete-module-by-module-guide)
 - [MongoDB Collections](#mongodb-collections)
 - [Testing & Troubleshooting](#testing)
 
@@ -564,15 +566,85 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the complete 15-section tec
 
 ---
 
+## How RippleSync Works End-to-End
+
+Here is what happens to every ledger from the moment it closes on the XRP Ledger until it is safely stored in MongoDB:
+
+1. **Fetch from `xrpld` (`source.py` + `fetcher.py`):**
+   - RippleSync connects over WebSocket JSON-RPC v2 (`ws://127.0.0.1:6006`) and checks `network_id` (`0` = mainnet) so testnet/devnet data can never be mixed in.
+   - In **`tail`** mode, it subscribes to `ledgerClosed` push events (with polling fallback) so new ledgers start syncing within milliseconds.
+   - In **`backfill`** mode, multiple worker processes (`NUM_PROCESSES`) fetch ledger ranges concurrently, using **AIMD adaptive concurrency** (`AdaptiveConcurrency`), optional **round-robin** (`SOURCE_ROUND_ROBIN=1`), **multi-socket pooling** (`SOURCE_CONNS_PER_SERVER`), and **per-server circuit-breaker cooldowns** (`SOURCE_COOLDOWN_SECONDS`).
+2. **Validate & Normalize (`transform.py`):**
+   - Confirms the node returned `validated: true`, normalizes XRPL API v1/v2 fields (`tx_json` vs `tx`, `meta` vs `metaData`), converts XRPL timestamps, and splits each ledger into 3 parts: header (`block_number`), transactions (`transactions`), and metadata/memos (`internal_data`).
+3. **Crash-Safe Atomic Write (`store.py`):**
+   - Writes **`transactions` first**, then **`internal_data`**, verifies the written counts (`_verify_bundles_readback`), and writes **`block_number` LAST** as the commit marker inside a MongoDB `rs0` snapshot transaction.
+   - Uses lease tokens (`live_tail_owner`, `backfill_owner`, `recovery_owner`) so two workers can never overwrite each other.
+   - *(Optional `--fast-bulk` / `BACKFILL_FAST_BULK=1` skips per-ledger transaction splitting for maximum initial backfill speed; pair with `verify --deep` afterward.)*
+4. **Self-Healing & Deep Verification (`tail.py`, `recovery.py`, `repair.py`):**
+   - If a ledger fails after all retries, it is recorded in `failed_transactions` and scheduled in `recovery_range` so `tail` never stalls.
+   - `recover-gaps`, `retry-failed`, `reconcile --rolling`, and `verify --deep --repair` automatically re-fetch missing ledgers and verify `parent_hash` links, transaction hashes, headers, and metadata against `xrpld`.
+
+---
+
+## Complete Module-by-Module Guide
+
+### Core Package (`xrpl_ingest/`)
+
+| File | What It Does |
+|---|---|
+| `__main__.py` | Entrypoint for `python -m xrpl_ingest`. |
+| `cli.py` | Parses all 13 CLI commands, handles exit codes (`0`–`6`, `130`), and coordinates locks/signals. |
+| `config.py` | Loads `.env` / environment variables into `Config`, redacts secrets, and builds `MongoClient` options. |
+| `errors.py` | Typed error hierarchy (`TransientError`, `RpcError`, `NetworkMismatch`, `StopRequested`, etc.) + retryable error classification. |
+| `source.py` | `WsSource` WebSocket JSON-RPC v2 client: multiplexing, `subscribe`/`ledgerClosed` push, round-robin pooling, circuit breaker, and lag-aware `probe_health()`. |
+| `fetcher.py` | `RetryPolicy` (jittered exponential backoff), `AdaptiveConcurrency` (AIMD), `prepare_ledger()`, `persist_bundles()`, and `release_memory()`. |
+| `transform.py` | Validates `validated: true` ledgers and normalizes headers, transactions, and metadata/memos. |
+| `store.py` | `MongoStore`: index creation, lease fencing (`run_fenced_write`), `save_ledger_bundles` / `save_ledger_bundles_bulk`, checkpoints, chunks, and recovery queues. |
+| `backfill.py` | Multi-process `ProcessPoolExecutor` historical backfill, chunk planner, batch writer, and `retry-failed`. |
+| `tail.py` | Live `tail` loop with `ledgerClosed` push wakeups, periodic `probe_health()`, and automatic failed-ledger retry. |
+| `repair.py` | `verify` and `reconcile`: checks gaps, tx counts, `parent_hash` links, and deep payload equality against `xrpld`. |
+| `recovery.py` | `recover-gaps`: processes queued gap ranges with fenced ownership and verifies repaired ranges. |
+| `ledger_ranges.py` | Parses `complete_ledgers` strings (e.g., `"32570-100000"`) and computes range differences/chunks. |
+
+### Support & Operations (`xrpl_ingest/support/`)
+
+| File | What It Does |
+|---|---|
+| `files.py` | Loads `.env` (`ENV_FILE` / `XRPL_INGEST_HOME`) and parses `backfill_range.txt`. |
+| `logsetup.py` | Configures rotating file + stderr logging and multi-process `QueueListener`. |
+| `runcontrol.py` | `InstanceLock` (prevents duplicate local runs), `StopFlag` (`process_status.txt`), and `SIGINT`/`SIGTERM` handlers. |
+| `monitor.py` | `DiskGuard` (`MIN_FREE_GB`), `health` lag/age checks, and `monitor` service checks. |
+| `doctor.py` | `doctor` pre-flight checks (Python, packages, `.env` permissions, MongoDB `rs0`, `xrpld` state/network) and `config` printer. |
+| `alerts.py` | `WebhookAlertDispatcher` for sending `monitor` alerts to an HTTP/HTTPS webhook. |
+
+### Deployment & Tools
+
+| Path | What It Does |
+|---|---|
+| `deploy/systemd/` | `systemd` service/timer templates (`xrpl-tail`, `xrpl-backfill`, `xrpl-recover`, `xrpl-reconcile`, `xrpl-monitor`) and `monitor_services.sh`. |
+| `tools/benchmarks/benchmark_ingest.py` | Synthetic ingestion benchmark writing to a throwaway test database. |
+| `tools/qa/` | Standalone QA tools (`clio_driver.py`, `plumb.py`, `reliability_soak.py`). |
+
+---
+
 ## MongoDB Collections
 
-| Collection | Purpose |
-|---|---|
-| `block_number` | Validated ledger headers (unique index on `block_number`, written last as commit marker) |
-| `transactions` | Normalized XRPL transactions (unique index on `hash`, index on `block_number`) |
-| `internal_data` | Transaction metadata & memos (unique sparse index on `transaction_hash`) |
-| `failed_transactions` | Permanent/retriable ledger failures (`block_number`, `reason`, `retry_count`) |
-| `last_processed_block_no` | Worker leases (`live_tail_owner`, `backfill_owner`), checkpoints, chunk progress, recovery & reconciliation state |
+| Collection | Purpose | Key Fields & Indexes |
+|---|---|---|
+| `block_number` | Validated ledger headers (written **last** as commit marker) | `block_number` *(unique)*, `hash`, `parent_hash`, `close_time`, `total_coins`, `tx_count` |
+| `transactions` | Normalized XRPL transactions | `hash` *(unique)*, `block_number` *(indexed)*, `TransactionType`, `Account`, `Destination`, `Fee` |
+| `internal_data` | Transaction execution metadata & memos | `transaction_hash` *(unique sparse)*, `block_number` *(indexed)*, `meta`, `memos` |
+| `failed_transactions` | Ledgers that failed all retries (retried later) | `block_number` *(unique)*, `reason`, `retry_count`, `updated_at` |
+| `last_processed_block_no` | Internal state: worker leases, `tail` checkpoint, backfill chunks, recovery & reconcile queues | `_id`, `kind`, `ledger` / `start` / `end` |
+
+**Quick `mongosh` query examples:**
+```javascript
+// Latest 5 synced ledgers
+db.block_number.find({}, {block_number: 1, tx_count: 1, close_time: 1}).sort({block_number: -1}).limit(5)
+
+// Look up a transaction by hash
+db.transactions.findOne({hash: "<64_HEX_TX_HASH>"})
+```
 
 ---
 
