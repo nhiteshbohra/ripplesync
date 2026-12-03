@@ -91,3 +91,7 @@
 ## 2026-12-03 — Cap `recovery_range` Docs to 10 & Auto-Delete on Save
 - Added `MongoStore.prune_recovery_ranges(keep=10)` (sharing `_prune_by_field` in `xrpl_ingest/store.py`) called from `schedule_recovery_range`, and auto-deleted single-ledger `recovery_range:N-N` docs in `save_ledger_bundles` when recovered.
 - Added regression test `test_schedule_recovery_range_caps_to_ten_and_clears_on_save` in `tests/test_store.py`.
+
+## 2026-12-03 — Threshold-Only (`>= 100`) Auto-Retry in `tail`
+- Removed the 60-second periodic timer trigger from `_auto_retry_failed` in `xrpl_ingest/tail.py` so `tail` auto-retries failed ledgers **only** when `>= 100` failed ledgers accumulate (preserving cooldown backoff if `recovered == 0`).
+- Updated `tests/test_tail.py` (`test_tail_does_not_auto_retry_below_100_threshold`, `32 passed`).

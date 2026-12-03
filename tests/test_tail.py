@@ -377,17 +377,16 @@ def test_stop_flag_during_unrecorded_failure_backoff(store, monkeypatch):
     assert src.calls == [99]  # Mongo retries do not download the ledger again
 
 
-def test_tail_auto_retries_failed_ledgers_after_interval(store):
+def test_tail_does_not_auto_retry_below_100_threshold(store):
     store.set_checkpoint(98)
     src = FakeSource({99: [RpcError("lgrNotFound"), make_result(99)]}, latest=100)
-    ticks = iter([0.0, 0.0, 65.0])  # initial, after iter 1 (too soon), after iter 2 (>= 60s)
+    ticks = iter([0.0, 0.0, 120.0])  # time alone must NOT trigger retry below 100
     last = asyncio.run(tail(src, store, FAST_RETRY, poll_interval=0.0,
                             stop_check=lambda: False, sleep=lambda _: no_sleep(None),
                             max_iterations=2, retry_failed_interval=60.0,
-                            clock=lambda: next(ticks, 65.0)))
+                            clock=lambda: next(ticks, 120.0)))
     assert last == 100
-    assert store.list_failed() == []
-    assert store.ledgers.find_one({"block_number": 99}) is not None
+    assert store.list_failed() == [99]  # stays queued until >= 100 failed ledgers
 
 
 def test_tail_auto_retries_immediately_at_100_failed_threshold(store):
