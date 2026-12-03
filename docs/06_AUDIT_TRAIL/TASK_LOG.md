@@ -124,3 +124,4 @@
 - Added `WsSource.subscribe_ledgers()`, `WsSource.wait_for_ledger()`, `ledgerClosed` dispatch in `_read_loop()`, and lag-aware `probe_health(max_lag=10)` in `xrpl_ingest/source.py`, wired into `xrpl_ingest/tail.py`.
 - Added `AdaptiveConcurrency` (AIMD) in `xrpl_ingest/fetcher.py` and wired it into `process_chunk()` in `xrpl_ingest/backfill.py`.
 - Added unit tests in `tests/test_source.py` and `tests/test_fetcher.py`, and updated `README.md` and `docs/05_CHANGES/CHANGELOG.md`.
+- Rewrote `README.md` for complete beginner clarity (plain-English XRPL/`xrpld`/`rs0` overview, step-by-step setup explanations, `server_info` field table, and beginner troubleshooting table).
