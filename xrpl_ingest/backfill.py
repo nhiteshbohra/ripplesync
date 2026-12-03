@@ -17,8 +17,9 @@ from pymongo.errors import PyMongoError
 from .config import Config, redact_url
 from .config import FIRST_LEDGER
 from .support.monitor import DiskGuard
-from .errors import IngestError, TransientError
-from .fetcher import RetryPolicy, Sleep, failed_ledger, ingest_ledger, persist_bundles, prepare_ledger, release_memory
+from .errors import IngestError, TransientError, is_retryable
+from .fetcher import (AdaptiveConcurrency, RetryPolicy, Sleep, failed_ledger, ingest_ledger,
+                      persist_bundles, prepare_ledger, release_memory)
 from .ledger_ranges import Range, parse_complete_ledgers, plan_chunks
 from .support.logsetup import (ChunkProgress, setup_logging, setup_worker_logging,
                        start_queue_listener, stop_queue_listener)
@@ -106,6 +107,7 @@ async def process_chunk(source: Any, store: Any, chunk: Range, *, concurrency: i
                 res.unrecorded += 1
 
     fast_bulk = bool(getattr(getattr(store, "cfg", None), "backfill_fast_bulk", False))
+    limiter = AdaptiveConcurrency(max(1, concurrency))
 
     async def producer() -> None:
         for idx in indices:
@@ -115,9 +117,13 @@ async def process_chunk(source: Any, store: Any, chunk: Range, *, concurrency: i
             try:
                 if not fast_bulk:
                     await asyncio.to_thread(store.record_ledger_attempt, idx)
-                bundle = await prepare_ledger(source, idx, retry, sleep=sleep, timings=res.timings,
-                                              executor=transforms)
+                async with limiter.slot():
+                    bundle = await prepare_ledger(source, idx, retry, sleep=sleep, timings=res.timings,
+                                                  executor=transforms)
+                limiter.record_success()
             except Exception as e:
+                if is_retryable(e):
+                    limiter.record_throttle()
                 count(await failed_ledger(store, idx, e))
                 continue
             await ready.put(bundle)

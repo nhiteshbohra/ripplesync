@@ -125,11 +125,24 @@ async def tail(source: Any, store: Any, retry: RetryPolicy, *, poll_interval: fl
     node_failures = 0
     stalls = 0
     retry_cooldown_until = 0.0
+    next_probe_at = clock() + 30.0
+    subscribe_ledgers = getattr(source, "subscribe_ledgers", None)
+    wait_for_ledger = getattr(source, "wait_for_ledger", None)
+    probe_health = getattr(source, "probe_health", None)
+    use_push = sleep is asyncio.sleep and subscribe_ledgers is not None and wait_for_ledger is not None
+    subscribed = await subscribe_ledgers() if use_push else False
 
     while not stop_check():
         if max_iterations is not None and iterations >= max_iterations:
             break
         iterations += 1
+        now = clock()
+        if probe_health is not None and now >= next_probe_at:
+            next_probe_at = now + 30.0
+            try:
+                await probe_health()
+            except Exception as e:  # noqa: BLE001
+                log.debug("tail health probe error: %s", redact_url(str(e)))
 
         try:
             latest = await source.latest_validated()
@@ -169,7 +182,12 @@ async def tail(source: Any, store: Any, retry: RetryPolicy, *, poll_interval: fl
                 now=clock(),
                 cooldown_until=retry_cooldown_until,
             )
-            await sleep(poll_interval)
+            if use_push:
+                if not subscribed:
+                    subscribed = await subscribe_ledgers()
+                await wait_for_ledger(poll_interval)
+            else:
+                await sleep(poll_interval)
             continue
 
         if latest - last > BIG_GAP:

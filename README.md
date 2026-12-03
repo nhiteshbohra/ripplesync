@@ -454,7 +454,9 @@ journalctl -u xrpl-tail -f
 - **Scale XRPL Request Throughput (`SERVERS` + Pooling + Circuit Breaker):**
   - Configure comma-separated XRPL/Clio WebSocket endpoints in `SERVERS` and enable `SOURCE_ROUND_ROBIN=1`.
   - Set `SOURCE_CONNS_PER_SERVER=2` (or higher) to open multiple WebSocket sockets per node and eliminate single-socket head-of-line blocking.
-  - `SOURCE_COOLDOWN_SECONDS=15` automatically cools down any node returning `slowDown`/`tooBusy`, `RequestTimeout`, or `ConnectionLost` so traffic routes immediately to healthy nodes.
+  - `SOURCE_COOLDOWN_SECONDS=15` automatically cools down any node returning `slowDown`/`tooBusy`, `RequestTimeout`, or `ConnectionLost`, and `tail` runs periodic lag-aware `probe_health()` checks (`max_lag=10`) so lagging or dead nodes are skipped immediately.
+  - Live `tail` subscribes to XRPL `ledger` close push events (`subscribe` -> `ledgerClosed`) with automatic fallback to `POLLING_INTERVAL_SECONDS`, eliminating polling lag.
+  - Historical `backfill` uses AIMD `AdaptiveConcurrency` to scale down automatically on throttling and ramp back up as nodes recover.
   - Lower `REQUEST_TIMEOUT=10` when multiple nodes are configured in `SERVERS` so failover occurs quickly without 30-second stalls.
 - **Maximize MongoDB Write Speed & Minimize User Read Contention:**
   - Use `python -m xrpl_ingest backfill --fast-bulk` (or `BACKFILL_FAST_BULK=1`) for large historical backfills to bypass per-ledger transaction splitting while keeping `rs0` snapshot transactions enabled for `tail` and default `backfill`.

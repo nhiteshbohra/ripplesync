@@ -189,3 +189,19 @@ def test_ingest_ledger_releases_memory_after_persist(store, monkeypatch):
     monkeypatch.setattr(fetcher, "release_memory", spy)
     res = run(ingest_ledger(FakeSource(), store, 100, FAST_RETRY))
     assert res.ok and called["count"] == 1
+
+
+def test_adaptive_concurrency_aimd():
+    from xrpl_ingest.fetcher import AdaptiveConcurrency
+
+    limiter = AdaptiveConcurrency(8, min_limit=2, success_threshold=3)
+    assert limiter.limit == 8
+    limiter.record_throttle()
+    assert limiter.limit == 4
+    limiter.record_throttle()
+    assert limiter.limit == 2
+    limiter.record_throttle()
+    assert limiter.limit == 2
+    for _ in range(3):
+        limiter.record_success()
+    assert limiter.limit == 3

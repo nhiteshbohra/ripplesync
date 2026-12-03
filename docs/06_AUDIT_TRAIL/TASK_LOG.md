@@ -119,3 +119,8 @@
 - Added unit tests in `tests/test_source.py` and `tests/test_config.py`, and updated `README.md` with High-Throughput & High-Availability Tuning guidance.
 - Updated `.env.example` with `SOURCE_ROUND_ROBIN`, `SOURCE_COOLDOWN_SECONDS`, `SOURCE_CONNS_PER_SERVER`, `MONGO_MAX_POOL_SIZE`, and `BACKFILL_FAST_BULK`.
 - Restructured `.env.example` into 7 clearly explained sections for end-user readability.
+
+## 2026-12-03 — Live Push Subscribe, Lag-Aware Health Probing & AIMD Concurrency (development)
+- Added `WsSource.subscribe_ledgers()`, `WsSource.wait_for_ledger()`, `ledgerClosed` dispatch in `_read_loop()`, and lag-aware `probe_health(max_lag=10)` in `xrpl_ingest/source.py`, wired into `xrpl_ingest/tail.py`.
+- Added `AdaptiveConcurrency` (AIMD) in `xrpl_ingest/fetcher.py` and wired it into `process_chunk()` in `xrpl_ingest/backfill.py`.
+- Added unit tests in `tests/test_source.py` and `tests/test_fetcher.py`, and updated `README.md` and `docs/05_CHANGES/CHANGELOG.md`.

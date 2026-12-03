@@ -110,6 +110,8 @@ class WsSource:
         self._server_failures: list[int] = [0] * len(self.servers)
         self._rr_index = 0
         self.round_robin = round_robin
+        self._ledger_events: asyncio.Queue[int] = asyncio.Queue(maxsize=256)
+        self._subscribed = False
         self._lock: Optional[asyncio.Lock] = None
         self._ids = itertools.count(1)
         self._next_server = 0
@@ -157,21 +159,31 @@ class WsSource:
             })
         return out
 
-    async def probe_health(self) -> list[dict[str, Any]]:
-        """Proactively ping active pooled connections so dead or hung sockets fail fast."""
+    async def probe_health(self, max_lag: int = 10) -> list[dict[str, Any]]:
+        """Proactively ping active pooled connections so dead, hung, or lagging sockets fail fast."""
         conns: list[_Conn] = []
         seen: set[int] = set()
         for c in (self._conn, *self._pool):
             if c is not None and not c.closed and id(c) not in seen:
                 seen.add(id(c))
                 conns.append(c)
+        observed_seqs: list[tuple[_Conn, int]] = []
         for conn in conns:
             try:
-                await self._request_on(conn, "server_info")
+                reply = await self._request_on(conn, "server_info")
                 self._mark_server_healthy(conn.server_index)
+                seq = (_server_info(reply).get("validated_ledger") or {}).get("seq")
+                if isinstance(seq, int):
+                    observed_seqs.append((conn, seq))
             except (RequestTimeout, ConnectionLost, RpcError) as e:
                 self._mark_server_unhealthy(conn.server_index, type(e).__name__)
                 await self._drop(conn, f"health probe failed on {conn.url}: {e}")
+        if observed_seqs and max_lag >= 0:
+            best_seq = max(seq for _, seq in observed_seqs)
+            for conn, seq in observed_seqs:
+                lag = best_seq - seq
+                if lag > max_lag:
+                    self._mark_server_unhealthy(conn.server_index, f"lagging {lag} ledgers")
         return self.server_health()
 
     def _pick_pool_slot(self) -> int:
@@ -270,6 +282,15 @@ class WsSource:
                 fut = conn.pending.pop(rid, None) if type(rid) is int else None
                 if fut is not None and not fut.done():
                     fut.set_result(msg)
+                elif isinstance(msg, dict) and msg.get("type") == "ledgerClosed":
+                    idx = msg.get("ledger_index")
+                    if isinstance(idx, int):
+                        if self._ledger_events.full():
+                            try:
+                                self._ledger_events.get_nowait()
+                            except asyncio.QueueEmpty:
+                                pass
+                        self._ledger_events.put_nowait(idx)
         except Exception as e:  # noqa: BLE001 - e.g. websockets ConnectionClosedError
             reason = redact_url(f"{type(e).__name__}: {e}")  # includes close code/reason
         finally:
@@ -428,3 +449,27 @@ class WsSource:
     async def get_tx(self, tx_hash: str) -> Dict[str, Any]:
         """`tx` lookup by hash, JSON (not binary)."""
         return await self.request("tx", transaction=tx_hash, binary=False)
+
+    async def subscribe_ledgers(self) -> bool:
+        """Subscribe to `ledger` close events for low-latency live tailing."""
+        try:
+            await self.request("subscribe", streams=["ledger"])
+            self._subscribed = True
+            return True
+        except (TransientError, RpcError) as e:
+            log.debug("ledger stream subscribe unavailable (%s); using polling", redact_url(str(e)))
+            self._subscribed = False
+            return False
+
+    async def wait_for_ledger(self, timeout: float) -> Optional[int]:
+        """Wait up to `timeout` seconds for a pushed `ledgerClosed` event."""
+        try:
+            idx = await asyncio.wait_for(self._ledger_events.get(), timeout=timeout)
+            while not self._ledger_events.empty():
+                try:
+                    idx = max(idx, self._ledger_events.get_nowait())
+                except asyncio.QueueEmpty:
+                    break
+            return idx
+        except asyncio.TimeoutError:
+            return None

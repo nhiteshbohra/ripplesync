@@ -8,8 +8,9 @@ import random
 import sys
 import time
 from concurrent.futures import Executor
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
-from typing import Any, Awaitable, Callable, Optional
+from typing import Any, AsyncIterator, Awaitable, Callable, Optional
 
 from .config import MAX_BACKOFF_EXPONENT, redact_url
 from .errors import RpcError, StopRequested, is_retryable
@@ -43,6 +44,51 @@ class IngestResult:
     num_transactions: int = 0
     error: Optional[str] = None
     recorded: bool = True  # False: failed AND missing from the failed collection
+
+
+class AdaptiveConcurrency:
+    """AIMD concurrency limiter: halves on throttle/timeout, increments on sustained success."""
+
+    def __init__(self, max_limit: int, *, min_limit: int = 1, success_threshold: int = 16):
+        self.max_limit = max(1, max_limit)
+        self.min_limit = max(1, min(min_limit, self.max_limit))
+        self.limit = self.max_limit
+        self.success_threshold = max(1, success_threshold)
+        self._in_flight = 0
+        self._successes = 0
+        self._cond: Optional[asyncio.Condition] = None
+
+    def _condition(self) -> asyncio.Condition:
+        if self._cond is None:
+            self._cond = asyncio.Condition()
+        return self._cond
+
+    @asynccontextmanager
+    async def slot(self) -> AsyncIterator[None]:
+        cond = self._condition()
+        async with cond:
+            await cond.wait_for(lambda: self._in_flight < self.limit)
+            self._in_flight += 1
+        try:
+            yield
+        finally:
+            async with cond:
+                self._in_flight -= 1
+                cond.notify_all()
+
+    def record_success(self) -> None:
+        self._successes += 1
+        if self._successes >= self.success_threshold and self.limit < self.max_limit:
+            self.limit += 1
+            self._successes = 0
+
+    def record_throttle(self) -> None:
+        self._successes = 0
+        new_limit = max(self.min_limit, self.limit // 2)
+        if new_limit < self.limit:
+            self.limit = new_limit
+            log.info("adaptive concurrency reduced to %d/%d after throttling",
+                     self.limit, self.max_limit)
 
 
 async def prepare_ledger(source: Any, index: int, retry: RetryPolicy, *,

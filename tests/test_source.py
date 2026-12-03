@@ -874,3 +874,58 @@ def test_probe_health_marks_failing_server_unhealthy():
             await src.close()
 
     asyncio.run(run())
+
+
+def test_probe_health_marks_lagging_server_unhealthy():
+    from conftest import make_result
+
+    async def run():
+        async def connect(url, **kw):
+            def handler(req):
+                if req["command"] == "server_info":
+                    seq = 1000 if url == "ws://n1" else 900
+                    return ok(req, {"info": {"network_id": 0, "validated_ledger": {"seq": seq}}})
+                return ok(req, make_result(req["ledger_index"]))
+            return FakeWs(handler)
+
+        src = WsSource(["ws://n1", "ws://n2"], connect_fn=connect, round_robin=True,
+                       cooldown_seconds=10.0)
+        try:
+            await src.get_ledger(1)
+            await src.get_ledger(2)
+            health = await src.probe_health(max_lag=10)
+            assert health[0]["healthy"] is True
+            assert health[1]["healthy"] is False
+        finally:
+            await src.close()
+
+    asyncio.run(run())
+
+
+def test_subscribe_ledgers_and_wait_for_ledger():
+    import json
+
+    async def run():
+        sockets = []
+
+        async def connect(url, **kw):
+            def handler(req):
+                if req["command"] == "server_info":
+                    return info_reply(req)
+                if req["command"] == "subscribe":
+                    return ok(req, {})
+                return ok(req, {})
+            ws = FakeWs(handler)
+            sockets.append(ws)
+            return ws
+
+        src = WsSource(["ws://n1"], connect_fn=connect)
+        try:
+            assert await src.subscribe_ledgers() is True
+            await sockets[0].queue.put(json.dumps({"type": "ledgerClosed", "ledger_index": 777}))
+            pushed = await src.wait_for_ledger(1.0)
+            assert pushed == 777
+        finally:
+            await src.close()
+
+    asyncio.run(run())

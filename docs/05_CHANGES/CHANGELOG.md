@@ -5,6 +5,7 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Added
+- Added WebSocket `subscribe` (`streams=["ledger"]`) push wakeups (`WsSource.subscribe_ledgers()` / `wait_for_ledger()`) and periodic lag-aware `probe_health(max_lag=10)` in `xrpl_ingest/source.py` and `xrpl_ingest/tail.py`, plus `AdaptiveConcurrency` (AIMD) in `xrpl_ingest/fetcher.py` and `xrpl_ingest/backfill.py`.
 - Added per-server circuit breaker (`SOURCE_COOLDOWN_SECONDS`), multi-connection pooling (`SOURCE_CONNS_PER_SERVER`), `WsSource.server_health()` / `WsSource.probe_health()` in `xrpl_ingest/source.py`, and `MONGO_MAX_POOL_SIZE` in `xrpl_ingest/config.py` to increase effective request throughput and reduce failover downtime (also documented in `.env.example`).
 - Added `--fast-bulk` CLI flag on `backfill` (`BACKFILL_FAST_BULK` env var in `xrpl_ingest/config.py`) and `MongoStore.save_ledger_bundles_bulk(...)` (`verify_readback=False`) to bypass per-ledger MongoDB transaction splitting and per-ledger attempt tracking during high-throughput historical backfills while preserving lease fencing and `rs0` snapshot transactions for `tail` and default `backfill`.
 
