@@ -14,6 +14,7 @@ import os
 import sys
 import threading
 import uuid
+import dataclasses
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional
 
@@ -90,6 +91,8 @@ def build_parser() -> argparse.ArgumentParser:
                         "used only when it exists and neither --start nor --end is given)")
     g.add_argument("--no-range-file", action="store_true",
                    help="ignore the range file; defaults 32570..latest")
+    b.add_argument("--fast-bulk", action="store_true",
+                   help="use non-transactional bulk writes for faster initial backfill")
 
     add("tail", "follow new validated ledgers")
 
@@ -184,6 +187,8 @@ class Command:
 
 def _cmd_backfill(run: Run) -> int:
     a = run.args
+    if a.fast_bulk and not run.cfg.backfill_fast_bulk:
+        run.cfg = dataclasses.replace(run.cfg, backfill_fast_bulk=True)
     rng = files.choose_range(a.start, a.end, run.cfg.backfill_range_file,
                            range_file=a.range_file, use_file=not a.no_range_file)
     log.info("backfill range %s", rng.describe())

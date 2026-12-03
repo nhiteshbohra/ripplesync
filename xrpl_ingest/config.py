@@ -86,6 +86,7 @@ class Config:
     mongo_uri_file: str = ""  # where mongo_uri was read from (display only)
     alert_webhook_url: str = field(default="", repr=False)
     source_round_robin: bool = False
+    backfill_fast_bulk: bool = False
 
     def __repr__(self) -> str:  # mongo_uri hidden, server credentials redacted
         shown = []
@@ -211,6 +212,7 @@ class Config:
             mongo_uri_file=uri_file,
             alert_webhook_url=alert_webhook_url,
             source_round_robin=text("SOURCE_ROUND_ROBIN", "0").lower() in ("1", "true", "yes"),
+            backfill_fast_bulk=text("BACKFILL_FAST_BULK", "0").lower() in ("1", "true", "yes"),
         )
         if platform == "win32" and cfg.num_processes > WINDOWS_MAX_PROCESSES:
             errors.append(f"NUM_PROCESSES={cfg.num_processes} must be <= {WINDOWS_MAX_PROCESSES} "
@@ -272,6 +274,7 @@ ENV_VARS: Tuple[Tuple[str, str], ...] = (
     ("MONGO_SOCKET_TIMEOUT_MS", "mongo_socket_timeout_ms"), ("MIN_FREE_GB", "min_free_gb"),
     ("ALERT_WEBHOOK_URL", "alert_webhook_url"),
     ("SOURCE_ROUND_ROBIN", "source_round_robin"),
+    ("BACKFILL_FAST_BULK", "backfill_fast_bulk"),
 )
 # Read by paths.py (before a Config exists) to find the .env and the base dir.
 PATH_ENV_VARS = ("XRPL_INGEST_HOME", "ENV_FILE")

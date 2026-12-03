@@ -470,7 +470,7 @@ python -m xrpl_ingest config                  # Print redacted effective configu
 
 | Command | Purpose | Options & Flags |
 |---|---|---|
-| `backfill` | Fetch historical ledgers (resumable, multi-process) | `--start START` (default: range file, else `32570`), `--end END` (default: range file, else node's latest validated), `--range-file PATH` (default: `BACKFILL_RANGE_FILE`), `--no-range-file` |
+| `backfill` | Fetch historical ledgers (resumable, multi-process) | `--start START` (default: range file, else `32570`), `--end END` (default: range file, else node's latest validated), `--range-file PATH` (default: `BACKFILL_RANGE_FILE`), `--no-range-file`, `--fast-bulk` (bypass per-ledger transactions for max bulk write speed) |
 | `tail` | Follow newly validated ledgers live | *(no command-specific flags)* |
 | `retry-failed` | Re-fetch ledgers recorded in `failed_transactions` | `--max-rounds MAX_ROUNDS` |
 | `recover-gaps` | Automatically ingest and verify persisted historical gaps | `--once` (process at most one due job and exit), `--poll-interval SECONDS` (default: `30`) |

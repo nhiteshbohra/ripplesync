@@ -108,3 +108,8 @@
 - **Phase 1 (`xrpl_ingest/store.py`):** Batched `_verify_bundle_readback` via `_verify_bundles_readback` (`2` `$in` queries instead of `2*N` per batch).
 - **Phase 2 (`xrpl_ingest/backfill.py`):** Increased `WRITE_BATCH_LEDGERS=32`, `WRITE_BATCH_DOCUMENTS=4000`, and moved `release_memory()` to chunk completion while keeping `batch.clear()` per batch.
 - **Phase 3 (`xrpl_ingest/source.py`, `xrpl_ingest/config.py`, `docs/04_OPERATIONS/ENVIRONMENT_VARS.md`):** Added `SOURCE_ROUND_ROBIN` / `WsSource(..., round_robin=True)` for multi-node request scaling across `SERVERS`, plus `test_round_robin_distributes_requests_across_servers` in `tests/test_source.py`.
+
+## 2026-12-03 — High-Throughput Fast-Bulk Backfill Mode
+- Added `BACKFILL_FAST_BULK` (`Config.backfill_fast_bulk`) in `xrpl_ingest/config.py` and `--fast-bulk` CLI flag on `backfill` in `xrpl_ingest/cli.py`.
+- Added `verify_readback` flag to `MongoStore.save_ledger_bundles` and `MongoStore.save_ledger_bundles_bulk` in `xrpl_ingest/store.py`, and updated `_FencedBackfillStore.fenced_write` and `process_chunk` in `xrpl_ingest/backfill.py` to write full 32-ledger batches directly without per-ledger transaction splitting or per-ledger attempt writes when `backfill_fast_bulk` is enabled.
+- Added regression tests `test_save_ledger_bundles_bulk_persists_without_readback` (`tests/test_store.py`) and `test_backfill_fast_bulk_flag_sets_config` (`tests/test_cli.py`), and updated `README.md`, `docs/04_OPERATIONS/ENVIRONMENT_VARS.md`, and `docs/05_CHANGES/CHANGELOG.md`.

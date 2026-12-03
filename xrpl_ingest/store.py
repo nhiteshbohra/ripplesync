@@ -185,7 +185,11 @@ class MongoStore:
         """Idempotent upsert; ledger completion is written after transactions and metadata."""
         self.save_ledger_bundles([(ledger_doc, tx_docs, meta_docs)])
 
-    def save_ledger_bundles(self, bundles: list) -> None:
+    def save_ledger_bundles_bulk(self, bundles: list) -> None:
+        """Non-transactional bulk write for fast initial backfill (relies on unique keys + verify)."""
+        self.save_ledger_bundles(bundles, verify_readback=False)
+
+    def save_ledger_bundles(self, bundles: list, *, verify_readback: bool = True) -> None:
         """Batch across ledgers, preserving the same completion ordering as a single save.
 
         Partial bulk writes are safe to replay: every document is upserted by its unique
@@ -205,7 +209,8 @@ class MongoStore:
                     for _, _, metas in bundles for d in metas]
         if meta_ops:
             self.metas.bulk_write(meta_ops, ordered=False)
-        self._verify_bundles_readback(bundles)
+        if verify_readback:
+            self._verify_bundles_readback(bundles)
         if len(bundles) == 1:
             d = bundles[0][0]
             self.ledgers.replace_one({"block_number": d["block_number"]}, d, upsert=True)

@@ -250,10 +250,16 @@ def _capture_backfill(monkeypatch):
     seen = {}
 
     def fake(cfg, start, end, **kw):
-        seen.update(start=start, end=end, stop=kw.get("stop_check"))
+        seen.update(cfg=cfg, start=start, end=end, stop=kw.get("stop_check"))
         return CLEAN
     monkeypatch.setattr(cli, "run_backfill", fake)
     return seen
+
+
+def test_backfill_fast_bulk_flag_sets_config(cli_main, monkeypatch):
+    seen = _capture_backfill(monkeypatch)
+    assert cli_main(["backfill", "--start", "32570", "--end", "32575", "--fast-bulk"]) == 0
+    assert seen["cfg"].backfill_fast_bulk is True
 
 
 def test_backfill_uses_range_file_when_no_cli_range(cli_main, monkeypatch, tmp_path):

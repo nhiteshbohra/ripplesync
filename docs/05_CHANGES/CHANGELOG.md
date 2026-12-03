@@ -4,6 +4,9 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+- Added `--fast-bulk` CLI flag on `backfill` (`BACKFILL_FAST_BULK` env var in `xrpl_ingest/config.py`) and `MongoStore.save_ledger_bundles_bulk(...)` (`verify_readback=False`) to bypass per-ledger MongoDB transaction splitting and per-ledger attempt tracking during high-throughput historical backfills while preserving lease fencing and `rs0` snapshot transactions for `tail` and default `backfill`.
+
 ### Changed
 - Batched `_verify_bundle_readback` via `_verify_bundles_readback` (`2` `$in` queries instead of `2*N` per batch) in `xrpl_ingest/store.py`, raised `WRITE_BATCH_LEDGERS=32` / `WRITE_BATCH_DOCUMENTS=4000` and scoped `release_memory()` to chunk boundaries in `xrpl_ingest/backfill.py`, and added `SOURCE_ROUND_ROBIN` (`WsSource(..., round_robin=True)`) for multi-node request scaling (`2.24x` synthetic benchmark speedup: `137.3` → `307.5` ledgers/s).
 - Added `release_memory()` (`gc.collect()` + Linux `malloc_trim(0)`) in `xrpl_ingest/fetcher.py` and `xrpl_ingest/backfill.py` so fetched ledger bundles and write batches are released from RAM immediately after MongoDB persistence.

@@ -381,3 +381,17 @@ def test_schedule_recovery_range_caps_to_ten_and_clears_on_save(store):
     assert kept == list(range(15, 25))
     store.save_ledger_bundle(*bundle(24, 0))
     assert store.meta.find_one({"_id": "recovery_range:24-24"}) is None
+
+
+def test_save_ledger_bundles_bulk_persists_without_readback(store, monkeypatch):
+    def fail_verify(*args, **kwargs):
+        raise AssertionError("verify_readback should be skipped in bulk mode")
+
+    monkeypatch.setattr(store, "_verify_bundles_readback", fail_verify)
+    bundles = [bundle(500, 2), bundle(501, 1)]
+    store.save_ledger_bundles_bulk(bundles)
+
+    assert store.ledgers.count_documents({"block_number": {"$in": [500, 501]}}) == 2
+    assert store.txs.count_documents({"block_number": {"$in": [500, 501]}}) == 3
+    assert store.meta.find_one({"_id": "ledger_progress:500"}) is not None
+    assert store.meta.find_one({"_id": "ledger_progress:501"}) is not None

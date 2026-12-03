@@ -52,6 +52,10 @@ class _FencedBackfillStore:
             return method
 
         def fenced_write(*args: Any, **kwargs: Any) -> Any:
+            if name == "save_ledger_bundles" and getattr(getattr(self._store, "cfg", None), "backfill_fast_bulk", False):
+                if not self._store.backfill_lease_valid(self._worker_id, self._fencing_token):
+                    raise StopRequested("backfill lease was lost before a database write")
+                return self._store.save_ledger_bundles_bulk(*args, **kwargs)
             if name == "save_ledger_bundles" and args and len(args[0]) > 1:
                 for bundle in args[0]:
                     self._store.run_fenced_write(
@@ -101,13 +105,16 @@ async def process_chunk(source: Any, store: Any, chunk: Range, *, concurrency: i
             if not r.recorded:
                 res.unrecorded += 1
 
+    fast_bulk = bool(getattr(getattr(store, "cfg", None), "backfill_fast_bulk", False))
+
     async def producer() -> None:
         for idx in indices:
             if stop_check():
                 res.completed = False
                 return
             try:
-                await asyncio.to_thread(store.record_ledger_attempt, idx)
+                if not fast_bulk:
+                    await asyncio.to_thread(store.record_ledger_attempt, idx)
                 bundle = await prepare_ledger(source, idx, retry, sleep=sleep, timings=res.timings,
                                               executor=transforms)
             except Exception as e:
