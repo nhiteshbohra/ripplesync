@@ -19,6 +19,7 @@ All notable changes to this project will be documented in this file.
 - Mapped `StopRequested` to exit code `1` (`EXIT_FAILED`), bounded `backfill` heartbeat thread join (`5s`) with `PyMongoError` guard on lease release, and offloaded `_print_ledger_progress` via `asyncio.to_thread` in `xrpl_ingest/cli.py`.
 
 ### Removed
+- Removed automated Linux installer (`install.sh`, `setup/`) and installer-only tests (`tests/test_linux_install_safety.sh`, `tests/check_python.sh`, `tests/test_edit_cfg.py`, `tests/test_envfile.py`, `tests/test_xrpld_check.py`); moved `monitor_services.sh` to `deploy/systemd/monitor_services.sh` and replaced `README.md` setup with a complete step-by-step manual installation, node-sync, MongoDB `rs0`, and verification guide.
 - Merged `requirements-dev.txt` into `requirements.txt` and `reconcile_range.txt.example` into `backfill_range.txt.example`, removing the duplicate files and updating CI, `setup/common.sh`, `deploy/systemd/xrpl-reconcile.timer`, `README.md`, and `docs/ARCHITECTURE.md`.
 - Removed unused imports (`threading`, `uuid`, `BACKFILL_LEASE_SECONDS`) from `xrpl_ingest/backfill.py` and dead function `first_line` from `xrpl_ingest/support/runcontrol.py`.
 - Removed Windows-only files (`install.cmd`, `install.ps1`, `deploy/windows/`, `tests/start_overnight.ps1`, `tests/windows_resource_snapshot.ps1`) and their two `skipif(os.name != "nt")` tests in `tests/test_environment_fixes.py`.

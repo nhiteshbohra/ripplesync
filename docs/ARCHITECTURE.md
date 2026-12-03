@@ -64,9 +64,7 @@ flowchart LR
     end
 
     subgraph INFRA["Deployment & Automation"]
-        INST["install.sh + setup/*"]
-        SYS["systemd: xrpl-tail, xrpl-backfill, xrpl-recover, xrpl-reconcile.timer, xrpl-monitor.timer"]
-        INST -.-> SYS
+        SYS["systemd (manual install): xrpl-tail, xrpl-backfill, xrpl-recover, xrpl-reconcile.timer, xrpl-monitor.timer"]
         SYS -.-> CLI
     end
 
@@ -163,10 +161,10 @@ All 13 subcommands share `_main()` in `xrpl_ingest/cli.py`:
 
 ## 10. Process and Systemd Architecture
 
-- `install.sh` + `setup/common.sh` install `xrpld`, create `.venv` (Python 3.12 via `requirements-linux-py312-x86_64.lock`), configure `.env`, and render `deploy/systemd/` units:
+- Operators manually install `xrpld`, MongoDB `rs0`, Python `3.12` `.venv`, `.env`, and render `deploy/systemd/` units:
   - `xrpl-tail.service`, `xrpl-backfill.service`, `xrpl-recover.service` (`ExecStartPre` runs `doctor --mongo --node`; `After=network-online.target mongod.service xrpld.service`).
   - `xrpl-reconcile.timer` (`1min`) → `xrpl-reconcile.service` (`reconcile --rolling --once`).
-  - `xrpl-monitor.timer` (`1min`) → `xrpl-monitor.service` → `setup/monitor_services.sh` → `python -m xrpl_ingest monitor`.
+  - `xrpl-monitor.timer` (`1min`) → `xrpl-monitor.service` → `deploy/systemd/monitor_services.sh` → `python -m xrpl_ingest monitor`.
 
 ---
 
@@ -201,9 +199,8 @@ flowchart TB
         ALT["alerts.py (WebhookAlertDispatcher)"]
     end
 
-    subgraph DEPLOY["Installer, Services & QA Tools"]
-        SH["install.sh + setup/*.sh + setup/*.py"]
-        SYS["deploy/systemd/*.service & *.timer"]
+    subgraph DEPLOY["Services & QA Tools"]
+        SYS["deploy/systemd/*.service, *.timer & monitor_services.sh"]
         QA["tools/qa/{clio_driver.py, plumb.py, reliability_soak.py}"]
         BM["tools/benchmarks/benchmark_ingest.py"]
     end
@@ -279,7 +276,7 @@ flowchart TB
 | `xrpl_ingest/support/monitor.py` | Disk guard, `health`, and systemd `monitor` | `DiskGuard`, `run_health`, `run_monitor` | `cli.py`, `backfill.py`, `doctor.py` | `systemctl`, MongoDB |
 | `xrpl_ingest/support/alerts.py` | Webhook alert dispatch & deduplication | `WebhookAlertDispatcher` | `monitor.py` | HTTP/HTTPS webhook |
 | `xrpl_ingest/support/doctor.py` | Environment, dependency, Mongo & node diagnostics | `run_doctor`, `run_config` | `cli.py` | `xrpld`, MongoDB |
-| `install.sh` & `setup/*` | Linux setup, `xrpld` config, venv & systemd install | `make_venv`, `edit_cfg.py`, `xrpld_check.py` | Operator / `xrpl-monitor` | `apt`, `uv`, `systemctl` |
+| `deploy/systemd/*` | Systemd service/timer templates and monitor script | `xrpl-tail`, `xrpl-backfill`, `monitor_services.sh` | `systemd` | `systemctl` |
 | `tools/qa/*`, `tools/benchmarks/*` | Standalone QA drivers, soak & synthetic benchmark | `clio_driver`, `plumb`, `reliability_soak`, `benchmark_ingest` | Manual QA / tests | `FakeXrpld` / Clio / Mongo |
 
 ---

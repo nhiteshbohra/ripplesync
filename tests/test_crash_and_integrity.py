@@ -73,7 +73,7 @@ def rs_cfg(tmp_path):
 
 def test_sigkill_during_backfill_recovers_cleanly_without_duplicates(rs_cfg, tmp_path):
     """Kill backfill mid-run with SIGKILL, restart, and verify complete lossless state."""
-    lo, hi = 32570, 32619
+    lo, hi = 32570, 32769
     env_file = tmp_path / "test.env"
     env_file.write_text("", encoding="utf-8")
     os.chmod(env_file, 0o600)
@@ -99,7 +99,16 @@ def test_sigkill_during_backfill_recovers_cleanly_without_duplicates(rs_cfg, tmp
             stderr=subprocess.STDOUT,
             text=True,
         )
-        time.sleep(0.4)
+        store = MongoStore.from_config(rs_cfg)
+        try:
+            deadline = time.monotonic() + 5.0
+            while time.monotonic() < deadline and proc.poll() is None:
+                doc = store.meta.find_one({"_id": "backfill_owner"})
+                if doc is not None and doc.get("worker_id"):
+                    break
+                time.sleep(0.02)
+        finally:
+            store.close()
         if proc.poll() is None:
             proc.send_signal(signal.SIGKILL)
             proc.wait(timeout=10)
@@ -138,7 +147,7 @@ def test_sigkill_during_backfill_recovers_cleanly_without_duplicates(rs_cfg, tmp
 
         store = MongoStore.from_config(rs_cfg)
         try:
-            assert store.ledgers.count_documents({}) == 50
+            assert store.ledgers.count_documents({}) == hi - lo + 1
             assert store.txs.count_documents({}) == sum(tx_count(i) for i in range(lo, hi + 1))
             assert store.failed.count_documents({}) == 0
             assert store.find_gaps(lo, hi) == []

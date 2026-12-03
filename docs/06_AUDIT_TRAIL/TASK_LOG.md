@@ -95,3 +95,7 @@
 ## 2026-12-03 — Threshold-Only (`>= 100`) Auto-Retry in `tail`
 - Removed the 60-second periodic timer trigger from `_auto_retry_failed` in `xrpl_ingest/tail.py` so `tail` auto-retries failed ledgers **only** when `>= 100` failed ledgers accumulate (preserving cooldown backoff if `recovered == 0`).
 - Updated `tests/test_tail.py` (`test_tail_does_not_auto_retry_below_100_threshold`, `32 passed`).
+
+## 2026-12-03 — Manual-Only Setup & Removal of Automated Installers
+- Removed `install.sh`, `setup/` (`common.sh`, `db_path_guard.sh`, `edit_cfg.py`, `envfile.py`, `xrpld_check.py`, `check_node.sh`), and installer-only tests; moved `monitor_services.sh` to `deploy/systemd/monitor_services.sh`.
+- Rewrote `README.md` with a complete line-by-line, step-by-step **Manual Installation & Setup** guide covering `xrpld` installation/sync checks, MongoDB `8.0` `rs0` setup, `.venv`/`.env`, `doctor`/`config`/`status` pre-flight checks, starting `tail`/`backfill`, and manual `systemd` unit installation.

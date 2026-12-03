@@ -22,7 +22,7 @@ XRPL_INGEST_NO_INTEGRATION=1 python -m pytest -rs -q
 python -m pytest -rs -q
 
 # Shell & whitespace checks
-bash -n install.sh setup/*.sh
+bash -n deploy/systemd/monitor_services.sh
 git diff --check
 ```
 

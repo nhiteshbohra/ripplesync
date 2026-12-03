@@ -84,9 +84,7 @@ flowchart LR
     end
 
     subgraph INFRA["Deployment & Automation"]
-        INST["install.sh + setup/*"]
-        SYS["systemd: xrpl-tail, xrpl-backfill, xrpl-recover, xrpl-reconcile.timer, xrpl-monitor.timer"]
-        INST -.-> SYS
+        SYS["systemd (manual install): xrpl-tail, xrpl-backfill, xrpl-recover, xrpl-reconcile.timer, xrpl-monitor.timer"]
         SYS -.-> CLI
     end
 
@@ -147,9 +145,8 @@ flowchart TB
         ALT["alerts.py (WebhookAlertDispatcher)"]
     end
 
-    subgraph DEPLOY["Installer, Services & QA Tools"]
-        SH["install.sh + setup/*.sh + setup/*.py"]
-        SYS["deploy/systemd/*.service & *.timer"]
+    subgraph DEPLOY["Services & QA Tools"]
+        SYS["deploy/systemd/*.service, *.timer & monitor_services.sh"]
         QA["tools/qa/{clio_driver.py, plumb.py, reliability_soak.py}"]
         BM["tools/benchmarks/benchmark_ingest.py"]
     end
@@ -194,7 +191,6 @@ flowchart TB
     MON --> ALT
     RUN --> FIL
 
-    SH -.-> SYS
     SYS -.-> MAIN
     QA -.-> CLI
     BM -.-> BF
@@ -207,7 +203,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the complete 15-section tec
 ## Prerequisites & System Requirements
 
 - **OS:** Linux (`x86_64` Ubuntu 20.04/22.04/24.04+ or Debian 11/12 with `systemd`)
-- **Python:** CPython `3.12` (tested; managed automatically via `uv` or `apt` by `install.sh`)
+- **Python:** CPython `3.12` (tested on Ubuntu/Debian `x86_64`)
 - **MongoDB:** `7.0` or `8.0` configured as a **replica set** (`rs0`) or sharded cluster (standalone MongoDB is rejected for fenced ingestion)
 - **XRPL Node:** Local `xrpld` / `rippled` with WebSocket JSON-RPC enabled (default `ws://127.0.0.1:6006`)
 
@@ -219,95 +215,230 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the complete 15-section tec
 
 ---
 
-## Installation & Setup
+## Manual Installation & Setup (Step-by-Step)
 
-### Step 1: Clone the Repository
+RippleSync uses a **manual setup only** (no automated installer scripts). Follow every step in order from a fresh Linux (`x86_64` Ubuntu/Debian) server.
+
+---
+
+### Step 1: Install System Prerequisites & Python 3.12
 
 ```bash
-git clone https://github.com/nhiteshbohra/ripplesync.git
-cd ripplesync
+sudo apt-get update
+sudo apt-get install -y curl gnupg ca-certificates git python3.12 python3.12-venv python3-pip
 ```
 
-### Step 2: Ensure MongoDB Replica Set (`rs0`)
+---
 
-RippleSync requires a transaction-capable MongoDB replica set (or sharded cluster). On a single-node local MongoDB server:
+### Step 2: Download, Configure & Sync the Ripple (`xrpld`) Node
+
+RippleSync reads validated ledgers directly from your own `xrpld` (`rippled`) node over local WebSocket (`ws://127.0.0.1:6006`).
+
+#### 2.1 Add the XRPLF Repository & Install `xrpld`
 
 ```bash
-# In /etc/mongod.conf, add:
-# replication:
-#   replSetName: "rs0"
+sudo mkdir -p /usr/share/keyrings
+curl -fsSL https://repos.ripple.com/repos/api/gpg/key/public | sudo gpg --dearmor -o /usr/share/keyrings/ripple.gpg
+echo "deb [signed-by=/usr/share/keyrings/ripple.gpg] https://repos.ripple.com/repos/rippled-deb jammy stable" | sudo tee /etc/apt/sources.list.d/ripple.list
+sudo apt-get update
+sudo apt-get install -y xrpld
+```
+
+#### 2.2 Configure `/etc/xrpld/xrpld.cfg`
+
+Edit `/etc/xrpld/xrpld.cfg` so `xrpld` exposes local admin WebSocket on `127.0.0.1:6006` and uses your chosen history mode:
+
+```ini
+[server]
+port_rpc_admin_local
+port_ws_admin_local
+
+[port_rpc_admin_local]
+port = 5005
+ip = 127.0.0.1
+admin = 127.0.0.1
+protocol = http
+
+[port_ws_admin_local]
+port = 6006
+ip = 127.0.0.1
+admin = 127.0.0.1
+protocol = ws
+
+# Choose node_size based on RAM: small (8-16 GB), medium (24+ GB), huge (64+ GB)
+[node_size]
+medium
+
+# Pruned mode (keeps ~2 hours of recent ledgers — ~256 ledgers):
+[node_db]
+type=NuDB
+path=/var/lib/xrpld/db/nudb
+online_delete=2000
+advisory_delete=0
+
+# --- OR Full-History Archival mode (~39 TB NVMe XFS, 64+ GB RAM) ---
+# Omit online_delete so xrpld retains all historical ledgers from 32570 onward.
+```
+
+Ensure the NuDB directory is owned by `xrpld` and start the node:
+
+```bash
+sudo mkdir -p /var/lib/xrpld/db/nudb
+sudo chown -R xrpld:xrpld /var/lib/xrpld
+sudo systemctl enable --now xrpld
+sudo systemctl status xrpld
+```
+
+#### 2.3 Check `xrpld` Sync Status (And Why You Must Wait)
+
+Run `server_info` on the local RPC port (`5005`) to check your node's state:
+
+```bash
+curl -s -X POST http://127.0.0.1:5005 -d '{"method":"server_info"}' | python3 -m json.tool | grep -E "server_state|peers|complete_ledgers|seq"
+```
+
+**Why you must wait before starting RippleSync:**
+- On startup, `xrpld` progresses through: `disconnected` → `connected` → `syncing` → `tracking` → **`full`**.
+- Do **not** start `tail` or `backfill` until:
+  1. `server_state` is **`"full"`** (the node is consensus-synced with the network).
+  2. `peers` is **`> 0`** (typically `10+` peers).
+  3. `complete_ledgers` shows a valid range (e.g., `"108708279-108711835"`), meaning `xrpld` has persisted those ledgers to NuDB and can serve them over WebSocket.
+- Pruned nodes typically take **10–30 minutes** on first sync; full-history nodes take weeks/months.
+
+---
+
+### Step 3: Download, Configure & Verify MongoDB 8.0 (`rs0` Replica Set)
+
+RippleSync uses MongoDB multi-document transactions for lease fencing (`tail`, `backfill`, `recover-gaps`). **Standalone MongoDB is rejected** — MongoDB must run as a replica set (`rs0`).
+
+#### 3.1 Install MongoDB 8.0
+
+```bash
+curl -fsSL https://www.mongodb.org/static/pgp/server-8.0.asc | sudo gpg --dearmor -o /usr/share/keyrings/mongodb-server-8.0.gpg
+echo "deb [ arch=amd64,arm64 signed-by=/usr/share/keyrings/mongodb-server-8.0.gpg ] https://repo.mongodb.org/apt/ubuntu noble/mongodb-org/8.0 multiverse" | sudo tee /etc/apt/sources.list.d/mongodb-org-8.0.list
+sudo apt-get update
+sudo apt-get install -y mongodb-org
+```
+
+#### 3.2 Enable Single-Node Replica Set (`rs0`) in `/etc/mongod.conf`
+
+Edit `/etc/mongod.conf` and add the `replication` block:
+
+```yaml
+replication:
+  replSetName: "rs0"
+```
+
+Restart MongoDB and initiate the replica set:
+
+```bash
+sudo systemctl enable --now mongod
 sudo systemctl restart mongod
 mongosh --eval 'rs.initiate()'
 ```
 
-### Step 3: Choose Your Setup Path
-
-#### Option A — Automated Linux Install (`install.sh`, Recommended)
-
-Run as your normal user (the script prompts for `sudo` only when needed; re-running is safe):
+#### 3.3 Check MongoDB Replica Set Status
 
 ```bash
-# 1. Inspect hardware, Python, MongoDB, and xrpld without making changes
-bash install.sh --check
-
-# 2a. Small test server (pruned xrpld ~2h history + systemd services + live trial)
-MONGO_URI="mongodb://127.0.0.1:27017/?replicaSet=rs0" bash install.sh --mode test
-
-# 2b. Full-history production server (~64 GB RAM, ~39 TB NVMe XFS)
-MONGO_URI="mongodb://127.0.0.1:27017/?replicaSet=rs0" bash install.sh --mode server
+mongosh --quiet --eval 'rs.status().ok'       # Must print: 1
+mongosh --quiet --eval 'db.hello().setName'   # Must print: rs0
+mongosh --quiet --eval 'db.hello().isWritablePrimary'  # Must print: true
 ```
 
-Useful `install.sh` flags & environment overrides:
-- `--yes` — accept all defaults non-interactively
-- `--skip-tests` — skip the post-install `pytest` run
-- `--trial` — re-run the real-data live trial (`--mode test`)
-- `FORCE=1` — bypass OS/hardware matrix checks (e.g., newer Ubuntu releases)
-- `DB_PATH=/data/xrpld/nudb` — custom `xrpld` NuDB path
+---
 
-#### Option B — Manual / Developer Setup (Local Work & Testing)
+### Step 4: Clone RippleSync, Install Python Dependencies & Configure `.env`
 
 ```bash
-# 1. Create a Python 3.12 virtual environment
+git clone https://github.com/nhiteshbohra/ripplesync.git
+cd ripplesync
+
+# Create and activate Python 3.12 virtual environment
 python3.12 -m venv .venv
 source .venv/bin/activate
 
-# 2. Install dependencies
-# Reproducible Linux x86_64 CPython 3.12 (hash-locked):
+# Install hash-locked dependencies (Linux x86_64 CPython 3.12):
 pip install --require-hashes --only-binary=:all: -r requirements-linux-py312-x86_64.lock
-# Or range-based (runtime + tests):
+# Or range-based (any platform):
 # pip install -r requirements.txt
 
-# 3. Configure environment
+# Create private .env file
 cp .env.example .env
 chmod 600 .env
 ```
 
-Edit `.env` to match your environment (see [Environment Variables](docs/04_OPERATIONS/ENVIRONMENT_VARS.md) for all options):
-- `MONGO_URI=mongodb://127.0.0.1:27017/?replicaSet=rs0` *(or set `MONGO_URI_FILE` to keep credentials out of `.env`)*
-- `DB_NAME=xrpl_data_collection`
-- `SERVERS=ws://127.0.0.1:6006`
-- `EXPECTED_NETWORK_ID=0` *(`0` = XRPL mainnet; prevents accidental testnet mixing)*
+Edit `.env` with your values (see [Environment Variables](docs/04_OPERATIONS/ENVIRONMENT_VARS.md) for all options):
 
-### Step 4: Verify & Start Syncing
-
-```bash
-# 1. Verify Python, dependencies, MongoDB rs0, and xrpld connectivity
-python -m xrpl_ingest doctor
-
-# 2. Check effective (redacted) config and node/DB status
-python -m xrpl_ingest config
-python -m xrpl_ingest status
-
-# 3. Start live synchronization (or run a historical backfill)
-python -m xrpl_ingest tail
-python -m xrpl_ingest backfill --start 32570 --end 100000
+```ini
+MONGO_URI=mongodb://127.0.0.1:27017/?replicaSet=rs0
+DB_NAME=xrpl_data_collection
+SERVERS=ws://127.0.0.1:6006
+EXPECTED_NETWORK_ID=0
+NUM_PROCESSES=4
+CONCURRENCY=16
 ```
 
-If you installed `systemd` services via `install.sh`:
+*(For production servers with MongoDB authentication, store the URI in a `chmod 600` file and set `MONGO_URI_FILE=/etc/xrpl-ingest/mongo_uri` instead of putting credentials in `.env`.)*
+
+---
+
+### Step 5: Pre-Flight Verification (Before Starting Sync)
+
+Always run these three checks before starting ingestion:
 
 ```bash
+# 1. Full environment check (Python, deps, .env perms, MongoDB rs0, xrpld state & network_id)
+python -m xrpl_ingest doctor
+
+# 2. Print effective configuration (secrets redacted) and where each value came from
+python -m xrpl_ingest config
+
+# 3. Check node complete_ledgers vs current DB state
+python -m xrpl_ingest status
+```
+
+**What `doctor` must show before you start the code:**
+- `mongo transactions`: `ok` (`replica-set/sharded topology supports fenced worker transactions`)
+- `node state`: `ok` (`full`)
+- `node network`: `ok` (`network_id 0`)
+- `doctor` exits with **`0`** (`0 failure(s)`). If `doctor` exits non-zero, resolve the reported blocker before running `tail` or `backfill`.
+
+---
+
+### Step 6: Start Synchronization & Monitor
+
+#### 6.1 Run Directly in Terminal
+
+```bash
+# Start live synchronization (follows newly validated ledgers; auto-retries at >= 100 failed)
+python -m xrpl_ingest tail
+
+# In another terminal, run historical backfill over a range within node complete_ledgers
+python -m xrpl_ingest backfill --start <START_LEDGER> --end <END_LEDGER>
+```
+
+#### 6.2 Check Sync Health & Data Integrity
+
+```bash
+python -m xrpl_ingest health                  # Exit 0 = healthy, 1 = lagging/stale, 4 = unreachable
+python -m xrpl_ingest status                  # Compare node complete_ledgers vs stored ledgers
+python -m xrpl_ingest verify --start <START> --end <END> --deep --repair
+python -m xrpl_ingest reconcile --rolling --once
+```
+
+#### 6.3 Optional: Install `systemd` Services Manually (Production Background Mode)
+
+To run RippleSync as supervised `systemd` services, render the templates in [deploy/systemd/](deploy/systemd/) with your username and repo path:
+
+```bash
+REPO_DIR="$(pwd)"
+RUN_USER="$(whoami)"
+for unit in xrpl-tail.service xrpl-backfill.service xrpl-recover.service xrpl-reconcile.service xrpl-reconcile.timer xrpl-monitor.service xrpl-monitor.timer; do
+  sed -e "s|@REPO_DIR@|$REPO_DIR|g" -e "s|@USER@|$RUN_USER|g" "deploy/systemd/$unit" | sudo tee "/etc/systemd/system/$unit" >/dev/null
+done
+sudo systemctl daemon-reload
+sudo systemctl enable --now xrpl-tail xrpl-recover xrpl-reconcile.timer xrpl-monitor.timer
 sudo systemctl status xrpl-tail
-sudo systemctl restart xrpl-tail
 journalctl -u xrpl-tail -f
 ```
 
@@ -400,12 +531,10 @@ python tools/benchmarks/benchmark_ingest.py --ledgers 300 --transactions 20
 ```text
 ├── xrpl_ingest/          # Core package (source, transform, store, backfill, tail, repair, recovery, cli)
 │   └── support/          # Config/env helpers, doctor, monitor, alerts, runcontrol, logging
-├── setup/                # Linux installer helpers (common.sh, envfile.py, edit_cfg.py, xrpld_check.py)
-├── deploy/systemd/       # Systemd service & timer templates
+├── deploy/systemd/       # Systemd service & timer templates + monitor_services.sh
 ├── tests/                # Unit, integration, and crash-recovery tests
 ├── tools/                # Standalone QA drivers (tools/qa/) & benchmarks (tools/benchmarks/)
 ├── docs/                 # Architecture, data models, operations, changelog, audit trail, archive
-├── install.sh            # Automated Linux installer
 ├── requirements.txt      # Runtime & test dependencies
 ├── requirements-linux-py312-x86_64.lock  # Hash-locked Linux x86_64 CPython 3.12 dependencies
 ├── CONTRIBUTING.md       # Contribution workflow and coding standards
@@ -429,8 +558,7 @@ python tools/benchmarks/benchmark_ingest.py --ledgers 300 --transactions 20
 ## Known Limitations & Troubleshooting
 
 - **Standalone MongoDB fails closed:** `doctor` and all ingestion commands require a MongoDB replica set (`rs0`) or sharded cluster for transaction-fenced leases.
-- **Fresh `xrpld` 3.4.1-2 package `[node_db]` stanza:** `xrpld` ships with a default `[node_db]` (`online_delete=512`). On first setup, run `sudo python3 setup/edit_cfg.py /etc/xrpld/xrpld.cfg --db-path /var/lib/xrpld/db/nudb --history pruned --node-size medium --overwrite-existing` before rerunning `install.sh`.
-- **Unverified in production:** 24h/72h continuous soak, multi-host MongoDB failover contention, and automated firewall/MongoDB auth hardening have not been certified in production.
+- **Unverified in production:** 24h/72h multi-host MongoDB failover contention and full-history (~39 TB) archival endurance have not been certified in production.
 
 ---
 

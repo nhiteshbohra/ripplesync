@@ -8,12 +8,12 @@ The ingestion package retains the existing MongoDB collections, document formats
 
 ## Scope inspected
 
-- Linux entry point: [`install.sh`](../../install.sh)
-- Shared install logic: [`setup/common.sh`](../../setup/common.sh)
-- Database path guard: [`setup/db_path_guard.sh`](../../setup/db_path_guard.sh)
-- Node diagnostic wrapper: [`setup/check_node.sh`](../../setup/check_node.sh)
-- XRPL config editor and validator repair: [`setup/edit_cfg.py`](../../setup/edit_cfg.py), [`setup/xrpld_check.py`](../../setup/xrpld_check.py)
-- Environment writer (read only by inspection; no `.env` values accessed): [`setup/envfile.py`](../../setup/envfile.py)
+- Linux entry point: `install.sh` (removed)
+- Shared install logic: `setup/common.sh` (removed)
+- Database path guard: `setup/db_path_guard.sh` (removed)
+- Node diagnostic wrapper: `setup/check_node.sh` (removed)
+- XRPL config editor and validator repair: `setup/edit_cfg.py` (removed), `setup/xrpld_check.py` (removed)
+- Environment writer (read only by inspection; no `.env` values accessed): `setup/envfile.py` (removed)
 - Ingest service templates: [`deploy/systemd/xrpl-tail.service`](../../deploy/systemd/xrpl-tail.service), [`deploy/systemd/xrpl-backfill.service`](../../deploy/systemd/xrpl-backfill.service)
 - Runtime readiness and stop/locking code: [`xrpl_ingest/cli.py`](../../xrpl_ingest/cli.py), [`xrpl_ingest/support/runcontrol.py`](../../xrpl_ingest/support/runcontrol.py)
 - Dependency declarations: [`requirements.txt`](../../requirements.txt), `requirements-lock.txt` (removed)

@@ -11,7 +11,7 @@ Type=oneshot
 User=@USER@
 WorkingDirectory=@REPO_DIR@
 Environment=PYTHONUTF8=1 PYTHONUNBUFFERED=1 "XRPL_INGEST_HOME=@REPO_DIR@"
-ExecStart="/bin/bash" "@REPO_DIR@/setup/monitor_services.sh" "@REPO_DIR@"
+ExecStart="/bin/bash" "@REPO_DIR@/deploy/systemd/monitor_services.sh" "@REPO_DIR@"
 UMask=0077
 NoNewPrivileges=true
 PrivateTmp=true

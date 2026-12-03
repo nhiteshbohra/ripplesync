@@ -63,31 +63,14 @@ def test_scheduled_reconciliation_drains_rolling_verification_queue():
 def test_monitor_timer_checks_systemd_state_and_delivers_external_alerts():
     service = (UNIT_DIR / "xrpl-monitor.service").read_text(encoding="utf-8")
     timer = (UNIT_DIR / "xrpl-monitor.timer").read_text(encoding="utf-8")
-    monitor = (ROOT / "setup" / "monitor_services.sh").read_text(encoding="utf-8")
+    monitor = (UNIT_DIR / "monitor_services.sh").read_text(encoding="utf-8")
     assert "OnUnitActiveSec=1min" in timer
     assert "-m xrpl_ingest monitor" in monitor
     assert "ALERT_WEBHOOK_URL" in (ROOT / ".env.example").read_text(encoding="utf-8")
-    assert "setup/monitor_services.sh" in service
+    assert "deploy/systemd/monitor_services.sh" in service
 
 
-def test_linux_environment_uses_exact_dependency_versions_and_stages_replacement():
+def test_linux_lockfile_pins_exact_dependency_versions():
     lock = (ROOT / "requirements-linux-py312-x86_64.lock").read_text(encoding="utf-8")
-    common = (ROOT / "setup" / "common.sh").read_text(encoding="utf-8")
     assert "pymongo==4.10.1" in lock
     assert "websockets==17.4" in lock
-    assert "requirements-linux-py312-x86_64.lock" in common
-    assert "venv-candidate" in common
-    assert "Previous environment preserved" in common
-
-
-@pytest.mark.skipif(os.name == "nt" or shutil.which("bash") is None,
-                    reason="requires native Linux Bash; Windows/WSL is development-only")
-def test_shell_config_installer_refuses_to_replace_operator_file():
-    result = subprocess.run(
-        ["bash", str(ROOT / "tests" / "test_linux_install_safety.sh")],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert result.returncode == 0, result.stdout + result.stderr

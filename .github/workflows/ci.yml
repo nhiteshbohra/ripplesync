@@ -21,7 +21,7 @@ jobs:
 
       - name: Shell syntax, bytecode, CLI smoke & whitespace checks
         run: |
-          bash -n install.sh setup/*.sh
+          bash -n deploy/systemd/monitor_services.sh
           python -m compileall -q xrpl_ingest tests tools
           python -m xrpl_ingest --help >/dev/null
           python -c "import tools.qa.plumb, tools.qa.clio_driver"
