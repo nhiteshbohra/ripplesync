@@ -782,3 +782,95 @@ def test_round_robin_distributes_requests_across_servers():
 
     asyncio.run(run())
     assert hits == ["ws://n1", "ws://n2", "ws://n1", "ws://n2"]
+
+
+def test_round_robin_skips_cooled_down_server_until_recovery():
+    from conftest import make_result
+
+    hits = []
+    clock = [100.0]
+
+    async def run():
+        async def connect(url, **kw):
+            def handler(req):
+                if req["command"] == "server_info":
+                    return info_reply(req)
+                hits.append(url)
+                if url == "ws://n1" and clock[0] < 110.0:
+                    return {"id": req["id"], "status": "error", "error": "slowDown",
+                            "error_message": "rate limited"}
+                return ok(req, make_result(req["ledger_index"]))
+            return FakeWs(handler)
+
+        src = WsSource(["ws://n1", "ws://n2"], connect_fn=connect, round_robin=True,
+                       cooldown_seconds=10.0, now=lambda: clock[0])
+        try:
+            with pytest.raises(RpcError):
+                await src.get_ledger(1)
+            for idx in (2, 3, 4):
+                await src.get_ledger(idx)
+            assert src.server_health()[0]["healthy"] is False
+            clock[0] = 111.0
+            await src.get_ledger(5)
+            assert src.server_health()[0]["healthy"] is True
+        finally:
+            await src.close()
+
+    asyncio.run(run())
+    assert hits == ["ws://n1", "ws://n2", "ws://n2", "ws://n2", "ws://n1"]
+
+
+def test_conns_per_server_opens_multiple_connections():
+    from conftest import make_result
+
+    opened = []
+
+    async def run():
+        async def connect(url, **kw):
+            cid = len(opened) + 1
+            opened.append(cid)
+
+            def handler(req):
+                if req["command"] == "server_info":
+                    return info_reply(req)
+                return ok(req, make_result(req["ledger_index"]))
+            return FakeWs(handler)
+
+        src = WsSource(["ws://n1"], connect_fn=connect, round_robin=True, conns_per_server=2)
+        try:
+            for idx in (1, 2, 3, 4):
+                await src.get_ledger(idx)
+        finally:
+            await src.close()
+
+    asyncio.run(run())
+    assert opened == [1, 2]
+
+
+def test_probe_health_marks_failing_server_unhealthy():
+    from conftest import make_result
+
+    fail_info = [False]
+
+    async def run():
+        async def connect(url, **kw):
+            def handler(req):
+                if req["command"] == "server_info":
+                    if fail_info[0] and url == "ws://n1":
+                        return {"id": req["id"], "status": "error", "error": "tooBusy"}
+                    return info_reply(req)
+                return ok(req, make_result(req["ledger_index"]))
+            return FakeWs(handler)
+
+        src = WsSource(["ws://n1", "ws://n2"], connect_fn=connect, round_robin=True,
+                       cooldown_seconds=10.0)
+        try:
+            await src.get_ledger(1)
+            fail_info[0] = True
+            health = await src.probe_health()
+            assert health[0]["healthy"] is False
+            assert health[0]["failures"] == 1
+        finally:
+            await src.close()
+
+    asyncio.run(run())

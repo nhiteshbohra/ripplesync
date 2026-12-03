@@ -86,6 +86,9 @@ class Config:
     mongo_uri_file: str = ""  # where mongo_uri was read from (display only)
     alert_webhook_url: str = field(default="", repr=False)
     source_round_robin: bool = False
+    source_cooldown_seconds: float = 15.0
+    source_conns_per_server: int = 1
+    mongo_max_pool_size: int = 0  # 0 = PyMongo default
     backfill_fast_bulk: bool = False
 
     def __repr__(self) -> str:  # mongo_uri hidden, server credentials redacted
@@ -212,6 +215,11 @@ class Config:
             mongo_uri_file=uri_file,
             alert_webhook_url=alert_webhook_url,
             source_round_robin=text("SOURCE_ROUND_ROBIN", "0").lower() in ("1", "true", "yes"),
+            source_cooldown_seconds=num("SOURCE_COOLDOWN_SECONDS", Config.source_cooldown_seconds,
+                                        float, 0),
+            source_conns_per_server=num("SOURCE_CONNS_PER_SERVER", Config.source_conns_per_server,
+                                        int, 1),
+            mongo_max_pool_size=num("MONGO_MAX_POOL_SIZE", Config.mongo_max_pool_size, int, 0),
             backfill_fast_bulk=text("BACKFILL_FAST_BULK", "0").lower() in ("1", "true", "yes"),
         )
         if platform == "win32" and cfg.num_processes > WINDOWS_MAX_PROCESSES:
@@ -274,6 +282,9 @@ ENV_VARS: Tuple[Tuple[str, str], ...] = (
     ("MONGO_SOCKET_TIMEOUT_MS", "mongo_socket_timeout_ms"), ("MIN_FREE_GB", "min_free_gb"),
     ("ALERT_WEBHOOK_URL", "alert_webhook_url"),
     ("SOURCE_ROUND_ROBIN", "source_round_robin"),
+    ("SOURCE_COOLDOWN_SECONDS", "source_cooldown_seconds"),
+    ("SOURCE_CONNS_PER_SERVER", "source_conns_per_server"),
+    ("MONGO_MAX_POOL_SIZE", "mongo_max_pool_size"),
     ("BACKFILL_FAST_BULK", "backfill_fast_bulk"),
 )
 # Read by paths.py (before a Config exists) to find the .env and the base dir.
@@ -316,5 +327,7 @@ def mongo_client_kwargs(cfg: "Config", **overrides) -> dict:
                        ("appname", f"xrpl-ingest/{__version__}")):
         if not _uri_has_option(cfg.mongo_uri, opt):
             kw[opt] = value
+    if cfg.mongo_max_pool_size > 0 and not _uri_has_option(cfg.mongo_uri, "maxPoolSize"):
+        kw["maxPoolSize"] = cfg.mongo_max_pool_size
     kw.update(overrides)
     return kw

@@ -376,6 +376,13 @@ SERVERS=ws://127.0.0.1:6006
 EXPECTED_NETWORK_ID=0
 NUM_PROCESSES=4
 CONCURRENCY=16
+# Optional high-throughput & multi-node resilience settings:
+# SOURCE_ROUND_ROBIN=1
+# SOURCE_COOLDOWN_SECONDS=15
+# SOURCE_CONNS_PER_SERVER=2
+# REQUEST_TIMEOUT=10
+# MONGO_MAX_POOL_SIZE=64
+# BACKFILL_FAST_BULK=0
 ```
 
 *(For production servers with MongoDB authentication, store the URI in a `chmod 600` file and set `MONGO_URI_FILE=/etc/xrpl-ingest/mongo_uri` instead of putting credentials in `.env`.)*
@@ -442,6 +449,18 @@ sudo systemctl status xrpl-tail
 journalctl -u xrpl-tail -f
 ```
 
+#### 6.4 High-Throughput & High-Availability Tuning
+
+- **Scale XRPL Request Throughput (`SERVERS` + Pooling + Circuit Breaker):**
+  - Configure comma-separated XRPL/Clio WebSocket endpoints in `SERVERS` and enable `SOURCE_ROUND_ROBIN=1`.
+  - Set `SOURCE_CONNS_PER_SERVER=2` (or higher) to open multiple WebSocket sockets per node and eliminate single-socket head-of-line blocking.
+  - `SOURCE_COOLDOWN_SECONDS=15` automatically cools down any node returning `slowDown`/`tooBusy`, `RequestTimeout`, or `ConnectionLost` so traffic routes immediately to healthy nodes.
+  - Lower `REQUEST_TIMEOUT=10` when multiple nodes are configured in `SERVERS` so failover occurs quickly without 30-second stalls.
+- **Maximize MongoDB Write Speed & Minimize User Read Contention:**
+  - Use `python -m xrpl_ingest backfill --fast-bulk` (or `BACKFILL_FAST_BULK=1`) for large historical backfills to bypass per-ledger transaction splitting while keeping `rs0` snapshot transactions enabled for `tail` and default `backfill`.
+  - Tune `MONGO_MAX_POOL_SIZE` (e.g., `64`) for high-concurrency multi-process workloads.
+  - In production, upgrade MongoDB from a single-node `rs0` to a **3-node `rs0` replica set** on NVMe SSDs and direct user-facing read queries to secondaries (`readPreference=secondaryPreferred`) while `xrpl-tail` and `backfill` write to the primary.
+
 ---
 
 ## CLI Usage
@@ -454,6 +473,7 @@ python -m xrpl_ingest status                  # Show node complete_ledgers & DB 
 python -m xrpl_ingest health                  # Check live tail lag (0=healthy, 1=stale, 4=unreachable)
 
 python -m xrpl_ingest backfill --start 32570 --end 100000
+python -m xrpl_ingest backfill --start 32570 --end 100000 --fast-bulk
 python -m xrpl_ingest tail                    # Follow validated ledgers live
 python -m xrpl_ingest retry-failed            # Retry ledgers in failed_transactions
 

@@ -113,3 +113,7 @@
 - Added `BACKFILL_FAST_BULK` (`Config.backfill_fast_bulk`) in `xrpl_ingest/config.py` and `--fast-bulk` CLI flag on `backfill` in `xrpl_ingest/cli.py`.
 - Added `verify_readback` flag to `MongoStore.save_ledger_bundles` and `MongoStore.save_ledger_bundles_bulk` in `xrpl_ingest/store.py`, and updated `_FencedBackfillStore.fenced_write` and `process_chunk` in `xrpl_ingest/backfill.py` to write full 32-ledger batches directly without per-ledger transaction splitting or per-ledger attempt writes when `backfill_fast_bulk` is enabled.
 - Added regression tests `test_save_ledger_bundles_bulk_persists_without_readback` (`tests/test_store.py`) and `test_backfill_fast_bulk_flag_sets_config` (`tests/test_cli.py`), and updated `README.md`, `docs/04_OPERATIONS/ENVIRONMENT_VARS.md`, and `docs/05_CHANGES/CHANGELOG.md`.
+
+## 2026-12-03 — Circuit Breaker, Multi-Connection Pooling & Mongo Pool Tuning (development)
+- Added `SOURCE_COOLDOWN_SECONDS` (`WsSource` per-server circuit breaker), `SOURCE_CONNS_PER_SERVER` (multi-socket pooling per server), `WsSource.server_health()`, `WsSource.probe_health()` in `xrpl_ingest/source.py`, and `MONGO_MAX_POOL_SIZE` in `xrpl_ingest/config.py`.
+- Added unit tests in `tests/test_source.py` and `tests/test_config.py`, and updated `README.md` with High-Throughput & High-Availability Tuning guidance.

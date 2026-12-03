@@ -80,9 +80,16 @@ class WsSource:
                  connect_fn: Optional[ConnectFn] = None,
                  sleep: Callable[[float], Awaitable[None]] = asyncio.sleep, jitter: bool = True,
                  stop_check: Callable[[], bool] = lambda: False,
-                 round_robin: bool = False):
+                 round_robin: bool = False,
+                 cooldown_seconds: float = 15.0,
+                 conns_per_server: int = 1,
+                 now: Callable[[], float] = time.monotonic):
         if not servers:
             raise ValueError("at least one server is required")
+        if conns_per_server < 1:
+            raise ValueError("conns_per_server must be >= 1")
+        if cooldown_seconds < 0:
+            raise ValueError("cooldown_seconds must be >= 0")
         self.servers = tuple(servers)
         self.request_timeout = request_timeout
         self.connect_retries = connect_retries
@@ -94,8 +101,13 @@ class WsSource:
         self._connect_fn = connect_fn or _default_connect
         self._sleep = sleep
         self._stop_check = stop_check  # checked between connect attempts (stop file / SIGTERM)
+        self._now = now
+        self.cooldown_seconds = cooldown_seconds
+        self.conns_per_server = conns_per_server
         self._conn: Optional[_Conn] = None
-        self._pool: list[Optional[_Conn]] = [None] * len(self.servers)
+        self._pool: list[Optional[_Conn]] = [None] * (len(self.servers) * self.conns_per_server)
+        self._cooldown_until: list[float] = [0.0] * len(self.servers)
+        self._server_failures: list[int] = [0] * len(self.servers)
         self._rr_index = 0
         self.round_robin = round_robin
         self._lock: Optional[asyncio.Lock] = None
@@ -108,19 +120,78 @@ class WsSource:
                    backoff_base=cfg.reconnect_delay_base, backoff_max=cfg.backoff_max,
                    expected_network_id=cfg.expected_network_id,
                    max_message_bytes=cfg.max_message_bytes,
-                   round_robin=cfg.source_round_robin, **kw)
+                   round_robin=cfg.source_round_robin,
+                   cooldown_seconds=cfg.source_cooldown_seconds,
+                   conns_per_server=cfg.source_conns_per_server, **kw)
 
     # -- connection management ------------------------------------------------
 
     def _backoff(self, attempt: int) -> float:
         return self._reconnect.delay(attempt)  # same capped, jittered formula as ledger retries
 
+    def _is_cooled_down(self, server_index: int) -> bool:
+        return self.cooldown_seconds > 0 and self._now() < self._cooldown_until[server_index]
+
+    def _mark_server_unhealthy(self, server_index: int, reason: str) -> None:
+        self._server_failures[server_index] += 1
+        if self.cooldown_seconds > 0:
+            self._cooldown_until[server_index] = self._now() + self.cooldown_seconds
+            log.warning("cooling down %s for %.1fs (%s; failures=%d)",
+                        redact_url(self.servers[server_index]), self.cooldown_seconds,
+                        reason, self._server_failures[server_index])
+
+    def _mark_server_healthy(self, server_index: int) -> None:
+        self._server_failures[server_index] = 0
+        self._cooldown_until[server_index] = 0.0
+
+    def server_health(self) -> list[dict[str, Any]]:
+        now = self._now()
+        out = []
+        for idx, url in enumerate(self.servers):
+            remaining = max(0.0, self._cooldown_until[idx] - now) if self.cooldown_seconds > 0 else 0.0
+            out.append({
+                "url": redact_url(url),
+                "healthy": remaining == 0.0,
+                "failures": self._server_failures[idx],
+                "cooldown_remaining": round(remaining, 3),
+            })
+        return out
+
+    async def probe_health(self) -> list[dict[str, Any]]:
+        """Proactively ping active pooled connections so dead or hung sockets fail fast."""
+        conns: list[_Conn] = []
+        seen: set[int] = set()
+        for c in (self._conn, *self._pool):
+            if c is not None and not c.closed and id(c) not in seen:
+                seen.add(id(c))
+                conns.append(c)
+        for conn in conns:
+            try:
+                await self._request_on(conn, "server_info")
+                self._mark_server_healthy(conn.server_index)
+            except (RequestTimeout, ConnectionLost, RpcError) as e:
+                self._mark_server_unhealthy(conn.server_index, type(e).__name__)
+                await self._drop(conn, f"health probe failed on {conn.url}: {e}")
+        return self.server_health()
+
+    def _pick_pool_slot(self) -> int:
+        pool_len = len(self._pool)
+        n_servers = len(self.servers)
+        start = self._rr_index
+        for offset in range(pool_len):
+            slot = (start + offset) % pool_len
+            if not self._is_cooled_down(slot % n_servers):
+                self._rr_index = (slot + 1) % pool_len
+                return slot
+        self._rr_index = (start + 1) % pool_len
+        return start
+
     async def _get_conn(self) -> _Conn:
         if self._lock is None:
             self._lock = asyncio.Lock()
-        if self.round_robin and len(self.servers) > 1:
-            slot = self._rr_index
-            self._rr_index = (self._rr_index + 1) % len(self.servers)
+        if self.round_robin and len(self._pool) > 1:
+            slot = self._pick_pool_slot()
+            server_index = slot % len(self.servers)
             conn = self._pool[slot]
             if conn is not None and not conn.closed:
                 return conn
@@ -128,7 +199,7 @@ class WsSource:
                 conn = self._pool[slot]
                 if conn is not None and not conn.closed:
                     return conn
-                conn = await self._open(start_index=slot)
+                conn = await self._open(start_index=server_index)
                 self._pool[slot] = conn
                 self._conn = conn
                 return conn
@@ -221,7 +292,7 @@ class WsSource:
 
     async def close(self) -> None:
         conn, self._conn = self._conn, None
-        pool, self._pool = self._pool, [None] * len(self.servers)
+        pool, self._pool = self._pool, [None] * (len(self.servers) * self.conns_per_server)
         self._lock = None
         seen = set()
         for c in (conn, *pool):
@@ -321,10 +392,17 @@ class WsSource:
     async def request(self, command: str, **params: Any) -> Dict[str, Any]:
         conn = await self._get_conn()
         try:
-            return await self._request_on(conn, command, **params)
+            result = await self._request_on(conn, command, **params)
+            self._mark_server_healthy(conn.server_index)
+            return result
+        except (RequestTimeout, ConnectionLost) as e:
+            self._mark_server_unhealthy(conn.server_index, type(e).__name__)
+            raise
         except RpcError as e:
             if e.retryable:
-                await self.failover()
+                self._mark_server_unhealthy(conn.server_index, e.error)
+                if not (self.round_robin and len(self._pool) > 1):
+                    await self.failover()
             raise
 
     # -- typed helpers -----------------------------------------------------------

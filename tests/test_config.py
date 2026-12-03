@@ -262,3 +262,21 @@ def test_redact_mongo_uri_hides_credentials_and_query():
     from xrpl_ingest.config import redact_mongo_uri
     assert redact_mongo_uri("mongodb://u:p@h:1/db?a=1&b=secret") == "mongodb://h:1/db?<2 option(s) hidden>"
     assert redact_mongo_uri("mongodb://h") == "mongodb://h"
+
+
+def test_source_and_mongo_pool_env_vars():
+    from xrpl_ingest.config import mongo_client_kwargs
+
+    cfg = Config.from_env({
+        "MONGO_URI": "mongodb://localhost:27017/?replicaSet=rs0",
+        "SERVERS": "ws://n1:6006,ws://n2:6006",
+        "SOURCE_ROUND_ROBIN": "1",
+        "SOURCE_COOLDOWN_SECONDS": "12.5",
+        "SOURCE_CONNS_PER_SERVER": "3",
+        "MONGO_MAX_POOL_SIZE": "64",
+    })
+    assert cfg.source_round_robin is True
+    assert cfg.source_cooldown_seconds == 12.5
+    assert cfg.source_conns_per_server == 3
+    assert cfg.mongo_max_pool_size == 64
+    assert mongo_client_kwargs(cfg)["maxPoolSize"] == 64
