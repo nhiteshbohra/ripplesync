@@ -87,3 +87,7 @@
 ## 2026-12-03 — Cooldown Backoff on Unrecoverable `>= 100` Failed Ledgers in `tail`
 - Added `cooldown_until` backoff in `_auto_retry_failed` (`xrpl_ingest/tail.py`) when `recovered == 0`, preventing tight-loop retries when `>= 100` pruned/unrecoverable ledgers are in `failed_transactions`.
 - Added regression test `test_tail_auto_retry_backs_off_when_100_failed_are_unrecoverable` in `tests/test_tail.py`.
+
+## 2026-12-03 — Cap `recovery_range` Docs to 10 & Auto-Delete on Save
+- Added `MongoStore.prune_recovery_ranges(keep=10)` (sharing `_prune_by_field` in `xrpl_ingest/store.py`) called from `schedule_recovery_range`, and auto-deleted single-ledger `recovery_range:N-N` docs in `save_ledger_bundles` when recovered.
+- Added regression test `test_schedule_recovery_range_caps_to_ten_and_clears_on_save` in `tests/test_store.py`.

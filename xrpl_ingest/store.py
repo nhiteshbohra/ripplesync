@@ -216,6 +216,11 @@ class MongoStore:
                  for d, _, _ in bundles], ordered=False)
         if bundles:
             self.failed.delete_many({"block_number": {"$in": [d["block_number"] for d, _, _ in bundles]}})
+            self.meta.delete_many(
+                {"_id": {"$in": [self.recovery_job_id(d["block_number"], d["block_number"])
+                                 for d, _, _ in bundles]},
+                 "status": {"$ne": "running"}}
+            )
             now = _now()
             self.meta.bulk_write([
                 UpdateOne(
@@ -406,7 +411,12 @@ class MongoStore:
             }},
             upsert=True,
         )
+        self.prune_recovery_ranges(keep=10)
         return job_id
+
+    def prune_recovery_ranges(self, keep: int = 10) -> int:
+        """Retain only the latest `keep` recovery_range docs in metadata; delete older ones."""
+        return self._prune_by_field({"kind": RECOVERY_KIND}, "end", keep)
 
     def recovery_jobs(self, *, status: Optional[str] = None) -> List[Dict[str, Any]]:
         query = {"kind": RECOVERY_KIND}
@@ -591,19 +601,22 @@ class MongoStore:
         return self._prune_progress({"kind": LEDGER_PROGRESS_KIND, "verified": True}, keep)
 
     def _prune_progress(self, query: Dict[str, Any], keep: int) -> int:
+        return self._prune_by_field(query, "ledger", keep)
+
+    def _prune_by_field(self, query: Dict[str, Any], field: str, keep: int) -> int:
         if keep < 0:
             raise ValueError("keep must be non-negative")
         if keep == 0:
             return self.meta.delete_many(query).deleted_count
         recent = list(
-            self.meta.find(query, {"ledger": 1, "_id": 0})
-            .sort("ledger", DESCENDING)
+            self.meta.find(query, {field: 1, "_id": 0})
+            .sort(field, DESCENDING)
             .limit(keep)
         )
         if len(recent) < keep:
             return 0
-        cutoff = recent[-1]["ledger"]
-        return self.meta.delete_many({**query, "ledger": {"$lt": cutoff}}).deleted_count
+        cutoff = recent[-1][field]
+        return self.meta.delete_many({**query, field: {"$lt": cutoff}}).deleted_count
 
     def pending_ledger_verifications(self, limit: int, *,
                                      now: Optional[datetime] = None) -> List[int]:

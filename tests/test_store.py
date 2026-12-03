@@ -372,3 +372,12 @@ def test_save_ledger_bundle_retains_at_most_twenty_progress_docs(store):
         d["ledger"] for d in store.meta.find({"kind": "ledger_progress"}, {"ledger": 1})
     )
     assert kept == list(range(47, 67))  # sliding window of 20 most recent ledgers
+
+
+def test_schedule_recovery_range_caps_to_ten_and_clears_on_save(store):
+    for n in range(1, 25):
+        store.schedule_recovery_range(n, n, "transient")
+    kept = sorted(d["end"] for d in store.meta.find({"kind": "recovery_range"}, {"end": 1}))
+    assert kept == list(range(15, 25))
+    store.save_ledger_bundle(*bundle(24, 0))
+    assert store.meta.find_one({"_id": "recovery_range:24-24"}) is None
